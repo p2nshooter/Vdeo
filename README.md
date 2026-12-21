@@ -10,7 +10,7 @@ PLAN → GENERATE → ASSEMBLE → QUALITY CHECK → STORE → UPLOAD → VERIFY
 |---|---|---|
 | Script (title, story, 14 scenes) | Workers AI text model | inside the daily 10,000 free neurons; real usage read before every call, stop at 9,000 |
 | Scene paintings 1344×768 | Workers AI FLUX.2 [klein] | same allocation |
-| Narration | Workers AI MeloTTS | same allocation |
+| Narration | Piper TTS (MIT) on the runner's CPU | open-source, no AI allocation used |
 | Assembly 1920×1080 H.264, Ken Burns, fades, burned subtitles, title + end card, thumbnail | ffmpeg on the GitHub Actions runner | public repository: free runner minutes |
 | Film register | Cloudflare D1 `vdeo` (tables `films`, `uploads`) | D1 free plan |
 | Checkpoints | R2 bucket `vdeo-work` | R2 free tier |

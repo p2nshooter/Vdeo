@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { ready, neuronsToday, aiImage, aiText, aiSpeech, r2Put, r2Get, r2GetJSON, r2PutJSON, ensureBucket, d1Id, d1 } from './cf.mjs';
+import { ready, neuronsToday, aiImage, aiText, r2Put, r2Get, r2GetJSON, r2PutJSON, ensureBucket, d1Id, d1 } from './cf.mjs';
 import * as yt from './youtube.mjs';
 import { b2Ready, b2Upload } from './b2.mjs';
 
@@ -22,6 +22,7 @@ const PRIVACY = ['private', 'unlisted'].includes(process.env.PRIVACY) ? process.
 const IMAGE = '@cf/black-forest-labs/flux-2-klein-4b';
 const TEXT = process.env.TEXT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const BUCKET = 'vdeo-work';
+const VOICE = process.env.PIPER_VOICE || 'voices/en_US-ryan-high.onnx';
 const TMP = process.env.RUNNER_TEMP ? join(process.env.RUNNER_TEMP, 'vdeo') : '/tmp/vdeo';
 const SITE = 'https://v-deo.my.id';
 mkdirSync(TMP, { recursive: true });
@@ -94,9 +95,11 @@ async function scene(id, p, s) {
     await r2Put(BUCKET, `films/${id}/s${s.i}.png`, png, 'image/png');
   }
   if (!existsSync(mp3)) {
-    if (!(await budget(80))) return false;
-    const a = await aiSpeech(s.narration, 'en');
-    writeFileSync(mp3, a);
+    // Narration with Piper (MIT, runs on the runner's CPU – no AI allocation used). MeloTTS on Workers AI was retired 2026-11-20.
+    const wav = join(TMP, `${id}-${s.i}.wav`);
+    execFileSync('python3', ['-m', 'piper', '--model', VOICE, '--output_file', wav, '--length_scale', '1.08', '--sentence_silence', '0.35'], { input: s.narration, stdio: ['pipe', 'ignore', 'inherit'] });
+    sh('ffmpeg', ['-y', '-v', 'error', '-i', wav, '-af', 'highpass=f=70,acompressor=threshold=-18dB:ratio=3,loudnorm=I=-16:TP=-1.5', '-ar', '44100', '-ac', '2', '-b:a', '160k', mp3]);
+    const a = readFileSync(mp3);
     await r2Put(BUCKET, `films/${id}/s${s.i}.mp3`, a, 'audio/mpeg');
   }
   return true;

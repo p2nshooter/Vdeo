@@ -48,6 +48,14 @@ jobs:
           node-version: 22
       - name: ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null && ffmpeg -version | head -1
+      - name: Narration voice (Piper TTS, MIT; voice en_US ryan high from rhasspy/piper-voices)
+        run: |
+          python3 -m pip install -q piper-tts
+          mkdir -p voices
+          for f in en_US-ryan-high.onnx en_US-ryan-high.onnx.json; do
+            curl -sSL -o voices/$f "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/high/$f"
+          done
+          echo "The engine is ready." | python3 -m piper --model voices/en_US-ryan-high.onnx --output_file /tmp/t.wav && ls -la /tmp/t.wav
       - name: Which secrets are present (names only)
         run: |
           for n in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN B2_KEY_ID B2_APPLICATION_KEY B2_BUCKET; do
