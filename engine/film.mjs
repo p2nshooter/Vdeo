@@ -165,7 +165,10 @@ async function main() {
   const db = await d1Id('vdeo');
   await register(db);
   let ch = null;
-  if (yt.youtubeReady()) { ch = await yt.channel(); log(`youtube channel: ${ch ? `${ch.title} (${ch.id})` : 'none for this token'}`); } else log(`youtube: secrets missing ${yt.missing().join(', ')} – films are made and stored, upload waits`);
+  if (yt.youtubeReady()) {
+    try { ch = await yt.channel(); log(`youtube channel: ${ch ? `${ch.title} (${ch.id})` : 'none for this token'}`); }
+    catch (e) { log(`youtube not usable (${e.message}) – films are made and stored, upload waits for working credentials`); }
+  } else log(`youtube: secrets missing ${yt.missing().join(', ')} – films are made and stored, upload waits`);
   const day = now().slice(0, 10);
   const maxUploads = Math.floor(Number(process.env.YT_DAILY_UPLOADS || 100) * 0.9);
   for (let k = 0; k < FILMS; k += 1) {
