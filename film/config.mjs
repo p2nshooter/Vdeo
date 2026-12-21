@@ -10,7 +10,7 @@ const THEMES = [
 ];
 export default {
   key: 'vdeo', prefix: 'VD', bucket: 'vdeo-work', site: 'https://v-deo.my.id', label: 'v-deo.my.id',
-  scenes: 16, pace: 1.1, voice: 'voices/en_US-ryan-high.onnx',
+  cartoon: true, scenes: 16, pace: 1.1, voice: 'voices/en_US-ryan-high.onnx',
   category: '1', madeForKids: true, lang: 'en', tags: ['kids story', 'cartoon for kids', 'learning for kids', 'vdeo'],
   colors: { bg: '0x0b0a09', title: '0xE6CF94', sub: '0xA99F8F' },
   playlist: { title: 'v-deo Kids Stories', description: 'Original stories for children that teach one simple fact, made with AI.' },
@@ -19,7 +19,8 @@ export default {
   system: 'You write gentle, ORIGINAL picture-book stories for children aged 3 to 8 that also teach one simple fact about the world. Simple words, warm tone, one kind lesson. No existing characters, brands, celebrities, real people, copyrighted titles or lyrics. Nothing scary, violent or unsafe to copy. Output strict JSON only.',
   async source(n) { return { topic: THEMES[n % THEMES.length], ref: null }; },
   brief: (src, scenes) => `Write a narrated children's story in ${scenes} scenes (about ${Math.round(scenes * 20 / 60)} minutes) about ${src.topic}. Give the main character a friendly invented name and keep the same characters and look in every scene. End with the lesson said kindly in one sentence.`,
-  imageRules: "Soft watercolor children's picture-book illustration, bright friendly colours, round shapes, gentle light, the same character design in every picture, 16:9, no text, no letters, no watermark.",
+  imageRules: 'Bright 2D anime-style cartoon background painting, cel shading, clean bold outlines, vivid cheerful colours, simple shapes, 16:9, no text, no letters, no watermark.',
+  characterStyle: 'ORIGINAL character, bright 2D anime-style cartoon, cel shading, clean bold outlines, big friendly eyes, simple shapes, vivid colours; not resembling any existing cartoon character.',
   descriptionExtra: (p) => `What we learn: ${p.logline}`,
   disclosure: 'An original story for children by v-deo.my.id. Script, pictures and voice were made with AI (synthetic media).',
   endLines: ['An original story · v-deo.my.id', 'Pictures, voice and story made with AI'],

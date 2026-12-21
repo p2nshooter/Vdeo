@@ -18,7 +18,7 @@ on:
         description: "private, unlisted or public"
         default: "unlisted"
   push:
-    branches: [claude/busy-dirac-rzbiim, claude/film-anak-vdeo]
+    branches: [claude/busy-dirac-rzbiim, claude/film-anak-vdeo, claude/film-kartun]
     paths:
       - "film/**"
       - ".github/workflows/film.yml"
@@ -67,6 +67,8 @@ jobs:
             curl -sSfL -o voices/$f "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/high/$f"
           done
           echo "The engine is ready." | python3 -m piper --model voices/en_US-ryan-high.onnx --output_file /tmp/t.wav && ls -la /tmp/t.wav
+      - name: Cut-out tool for the cartoon characters (rembg, MIT)
+        run: python3 -m pip install -q "rembg[cpu,cli]" pillow && rembg --help >/dev/null && echo "rembg ready"
       - name: Which secrets are present (names only)
         run: |
           for n in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN YT_CLIENT_ID YT_CLIENT_SECRET YT_REFRESH_TOKEN GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_REFRESH_TOKEN YOUTUBE_CLIENT_ID_LEEY YOUTUBE_CLIENT_SECRET_LEEY YOUTUBE_REFRESH_TOKEN_LEEY KAGGLE_USERNAME KAGGLE_KEY KAGGLE_API_TOKEN; do
