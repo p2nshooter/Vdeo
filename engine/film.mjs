@@ -16,7 +16,7 @@ import * as yt from './youtube.mjs';
 import { b2Ready, b2Upload } from './b2.mjs';
 
 const BATAS = Math.min(Number(process.env.BATAS_NEURON || 9000), 9500);
-const SCENES = Math.max(6, Math.min(24, Number(process.env.SCENES || 12)));
+const SCENES = Math.max(6, Math.min(24, Number(process.env.SCENES || 16)));
 const FILMS = Math.max(1, Math.min(5, Number(process.env.FILMS || 1)));
 const PRIVACY = ['private', 'unlisted'].includes(process.env.PRIVACY) ? process.env.PRIVACY : 'private'; // public only after the owner's yes
 const IMAGE = '@cf/black-forest-labs/flux-2-klein-4b';
@@ -64,7 +64,7 @@ async function plan(id, n) {
   if (!(await budget(400))) return null;
   const genre = GENRES[n % GENRES.length];
   const sys = 'You write gentle, ORIGINAL picture-book stories for children aged 3 to 8 that also teach one simple fact about the world. Simple words, warm tone, one kind lesson. No existing characters, brands, celebrities, real people, copyrighted titles or lyrics. Nothing scary, violent or unsafe to copy. Output strict JSON only.';
-  const user = `Write a narrated children\'s story (${SCENES} scenes, about ${Math.round(SCENES * 20 / 60)} minutes) about ${genre}. Give the main character a friendly invented name and keep the same characters and look in every scene. End with the lesson said kindly in one sentence.
+  let user = `Write a narrated children\'s story (${SCENES} scenes, about ${Math.round(SCENES * 20 / 60)} minutes) about ${genre}. Give the main character a friendly invented name and keep the same characters and look in every scene. End with the lesson said kindly in one sentence.
 Return JSON: {"title": "max 60 chars, evocative", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
 "style": "one consistent visual style for every scene (medium, palette, lighting, lens)",
 "scenes": [{"narration": "3-4 spoken sentences, 40-60 words, simple words for young children, flowing from the previous scene", "visual": "what the camera sees: subject, setting, composition, mood; no text, no logos"}]}`;
@@ -74,6 +74,11 @@ Return JSON: {"title": "max 60 chars, evocative", "logline": "one sentence", "de
   for (let a = 0; a < 3 && !out; a += 1) {
     const raw = await aiText(TEXT, [{ role: 'system', content: sys }, { role: 'user', content: user }], { max_tokens: 3500, temperature: a ? 0.7 : 0.9, response_format: { type: 'json_schema', json_schema: schema } });
     try { out = parseJSON(raw); } catch (e) { log(`plan attempt ${a + 1}: ${e.message}`); }
+    if (out && Array.isArray(out.scenes)) {
+      const words = out.scenes.slice(0, SCENES).map((s) => String(s.narration || '').split(/\s+/).filter(Boolean).length);
+      const avg = words.reduce((x, y) => x + y, 0) / Math.max(1, words.length);
+      if (avg < 32 && a < 2) { log(`plan attempt ${a + 1}: narration too short (${avg.toFixed(0)} words a scene), asking again`); out = null; user += '\nIMPORTANT: every scene narration MUST be 40 to 60 words (3 or 4 full sentences). Short narration is rejected.'; }
+    }
   }
   if (!out) throw new Error('plan: no valid JSON after 3 attempts');
   if (!out.title || !Array.isArray(out.scenes) || out.scenes.length < 6) throw new Error('plan incomplete');
