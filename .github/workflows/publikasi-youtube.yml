@@ -1,0 +1,34 @@
+name: Publikasi video YouTube
+
+# Owner, 22 Dec 2026 ("Publikasikan"): make the first film, "Tides of Twilight" (GhNu1xxfJjc), public on NFT Museum.
+# Sets privacyStatus to public, then reads the status back. Prints no secret or token.
+on:
+  push:
+    branches: [claude/cek-client-youtube]
+    paths: [.github/workflows/publikasi-youtube.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  publikasi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      CSEC: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      RT: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      VID: GhNu1xxfJjc
+    steps:
+      - run: |
+          r=$(curl -s https://oauth2.googleapis.com/token -d client_id="$(echo "$CID" | tr -d '[:space:]')" -d client_secret="$(echo "$CSEC" | tr -d '[:space:]')" -d refresh_token="$(echo "$RT" | tr -d '[:space:]')" -d grant_type=refresh_token)
+          AT=$(echo "$r" | jq -r '.access_token // empty'); [ -n "$AT" ] && echo "::add-mask::$AT"
+          [ -n "$AT" ] || { echo "token exchange: $(echo "$r" | jq -c '{error, error_description}')"; exit 1; }
+          before=$(curl -s -H "Authorization: Bearer $AT" "https://www.googleapis.com/youtube/v3/videos?part=status,snippet&id=$VID")
+          echo "sebelum: $(echo "$before" | jq -c '[.items[]? | {title: .snippet.title, status}]')"
+          body=$(echo "$before" | jq -c '{id: .items[0].id, status: (.items[0].status + {privacyStatus: "public"} | {privacyStatus, embeddable, license, publicStatsViewable, selfDeclaredMadeForKids})}')
+          u=$(curl -s -X PUT -H "Authorization: Bearer $AT" -H 'content-type: application/json' "https://www.googleapis.com/youtube/v3/videos?part=status" -d "$body")
+          echo "update: $(echo "$u" | jq -c '{error: .error.message, reason: .error.errors[0].reason, status}')"
+          sleep 5
+          after=$(curl -s -H "Authorization: Bearer $AT" "https://www.googleapis.com/youtube/v3/videos?part=status&id=$VID")
+          echo "sesudah: $(echo "$after" | jq -c '[.items[]?.status]')"
