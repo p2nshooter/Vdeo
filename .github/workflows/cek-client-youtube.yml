@@ -1,0 +1,33 @@
+name: Cek client YouTube (baca saja)
+
+# Read-only check: which Google OAuth client the YOUTUBE_CLIENT_ID secret names (client IDs are public identifiers),
+# and what Google answers when the stored refresh token is exchanged. Prints no secret, token or client secret.
+on:
+  push:
+    branches: [claude/cek-client-youtube]
+
+permissions:
+  contents: read
+
+jobs:
+  cek:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      CSEC: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      RT: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+    steps:
+      - run: |
+          known="433357303990-mugli96f0mkhgol50mvosa22hvalnc8f:robo-post-yt(web)
+          772356219838-vkigllfsiogjidad5gqm1fs1r6ve3e3k:nft-project-post(web)
+          61837955017-rufm580lqmmlo8g6ehjlar9tc0uiv3ga:aisign-film(web)
+          465688775535-ipi2crbnrbgfktr9ljaa09hn1g41r4mv:v-deo-518211(web)
+          465688775535-uq1s7s15dt8f36tk9cj9hdj8oa8icp6s:v-deo-518211(installed)"
+          id="${CID%.apps.googleusercontent.com}"; id="$(echo "$id" | tr -d '[:space:]')"
+          echo "client id length: ${#CID}; has whitespace: $([ "$CID" != "$(echo "$CID" | tr -d '[:space:]')" ] && echo yes || echo no)"
+          match=$(echo "$known" | sed 's/^ *//' | grep "^$id:" | cut -d: -f2 || true)
+          echo "YOUTUBE_CLIENT_ID project number: ${id%%-*}; matches file: ${match:-none of the five}"
+          echo "secret lengths: client_secret ${#CSEC}, refresh_token ${#RT}"
+          r=$(curl -s https://oauth2.googleapis.com/token -d client_id="$(echo "$CID" | tr -d '[:space:]')" -d client_secret="$(echo "$CSEC" | tr -d '[:space:]')" -d refresh_token="$(echo "$RT" | tr -d '[:space:]')" -d grant_type=refresh_token)
+          echo "token exchange: $(echo "$r" | jq -c '{error, error_description, has_access_token: (.access_token != null), scope}')"
