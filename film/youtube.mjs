@@ -5,9 +5,9 @@ import { statSync, createReadStream } from 'node:fs';
 const clean = (v) => String(v || '').trim();
 // The first of these names that holds a value is used, so the engine works with the names this repository already has.
 const NAMES = {
-  id: ['YOUTUBE_CLIENT_ID', 'YT_CLIENT_ID', 'GOOGLE_CLIENT_ID'],
-  secret: ['YOUTUBE_CLIENT_SECRET', 'YT_CLIENT_SECRET', 'GOOGLE_CLIENT_SECRET'],
-  refresh: ['YOUTUBE_REFRESH_TOKEN', 'YT_REFRESH_TOKEN', 'GOOGLE_REFRESH_TOKEN'],
+  id: ['YOUTUBE_CLIENT_ID', 'YOUTUBE_CLIENT_ID_LEEY', 'YT_CLIENT_ID', 'GOOGLE_CLIENT_ID'],
+  secret: ['YOUTUBE_CLIENT_SECRET', 'YOUTUBE_CLIENT_SECRET_LEEY', 'YT_CLIENT_SECRET', 'GOOGLE_CLIENT_SECRET'],
+  refresh: ['YOUTUBE_REFRESH_TOKEN', 'YOUTUBE_REFRESH_TOKEN_LEEY', 'YT_REFRESH_TOKEN', 'GOOGLE_REFRESH_TOKEN'],
 };
 const pick = (list) => clean(list.map((n) => process.env[n]).find((v) => clean(v)));
 const ID = pick(NAMES.id);
