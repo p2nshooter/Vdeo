@@ -2,23 +2,23 @@
 
 Original AI films, made for free and uploaded automatically to the v-deo YouTube channel.
 
-## Film engine (`engine/`, workflow `Film engine`)
+## Film engine (`film/`, workflow `Film engine`)
 
-PLAN → GENERATE → ASSEMBLE → QUALITY CHECK → STORE → UPLOAD → VERIFY → REPORT
+Original stories for children (made for kids), twice a day, uploaded straight to the v-deo YouTube channel as **unlisted**
+(owner, 21 Dec 2026: no database for now, straight to YouTube, automatic every day; NFT Museum unlisted as chosen on 21 Dec).
+
+PLAN → GENERATE → ASSEMBLE → QUALITY CHECK → UPLOAD → VERIFY → LOG
 
 | Step | Where | Free because |
 |---|---|---|
-| Script (title, story, 14 scenes) | Workers AI text model | inside the daily 10,000 free neurons; real usage read before every call, stop at 9,000 |
-| Scene paintings 1344×768 | Workers AI FLUX.2 [klein] | same allocation |
-| Narration | Piper TTS (MIT) on the runner's CPU | open-source, no AI allocation used |
-| Assembly 1920×1080 H.264, Ken Burns, fades, burned subtitles, title + end card, thumbnail | ffmpeg on the GitHub Actions runner | public repository: free runner minutes |
-| Film register | Cloudflare D1 `vdeo` (tables `films`, `uploads`) | D1 free plan |
-| Checkpoints | R2 bucket `vdeo-work` | R2 free tier |
-| Master copy | Backblaze B2 (when `B2_*` secrets exist) | B2 free 10 GB |
-| Upload | YouTube Data API, resumable, **private**; privacy read back and stored | project quota, 90 % used at most |
+| Script (16 scenes) and scene paintings | Workers AI (Llama 3.3, FLUX.2 [klein]) | free daily allocation; real usage read before every call plus this run's own count, stop at 9,000 |
+| Narration | Piper TTS (MIT) on the runner | no AI allocation |
+| Assembly 1920×1080, Ken Burns, subtitles, title and end card | ffmpeg on the runner | free runner minutes |
+| Checkpoints and job log (no film files, no database) | R2 bucket `vdeo-work` | R2 free tier |
+| Upload | YouTube Data API, resumable; privacy read back; at most 6 a day (10,000-unit quota) | project quota |
 
 Secrets (names only): `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (or `CLOUDFLARE_EMAIL` + `CLOUDFLARE_API_KEY`),
-`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`, optional `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET`.
-The workflow prints which names are present or missing, never a value.
+`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`. The workflow prints which names are present, never a value.
 
-Every video is marked as synthetic media and uploaded as private. Publishing is the owner's decision.
+The earlier engine with the D1 register and Backblaze B2 stays in `engine/` for the NFT website later; the workflow no
+longer runs it. Every video is marked as synthetic media.

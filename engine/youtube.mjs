@@ -42,7 +42,7 @@ export async function upload(file, meta) {
   const size = statSync(file).size;
   const body = {
     snippet: { title: meta.title.slice(0, 100), description: meta.description.slice(0, 4900), tags: (meta.tags || []).slice(0, 30), categoryId: meta.categoryId || '1', defaultLanguage: meta.lang || 'en', defaultAudioLanguage: meta.lang || 'en' },
-    status: { privacyStatus: meta.privacy || 'private', selfDeclaredMadeForKids: false, containsSyntheticMedia: true },
+    status: { privacyStatus: meta.privacy || 'private', selfDeclaredMadeForKids: Boolean(meta.madeForKids), containsSyntheticMedia: true },
   };
   const start = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
     method: 'POST', headers: { authorization: `Bearer ${await accessToken()}`, 'content-type': 'application/json; charset=utf-8', 'x-upload-content-type': 'video/mp4', 'x-upload-content-length': String(size) }, body: JSON.stringify(body),

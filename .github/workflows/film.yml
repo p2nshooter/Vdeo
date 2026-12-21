@@ -1,22 +1,26 @@
 name: Film engine
-# Makes original AI films with the FREE Workers AI allocation, assembles them with ffmpeg on the runner, records them in
-# Cloudflare D1, stores the master in Backblaze B2 (when its keys exist) and uploads to this repository's YouTube channel
-# as PRIVATE (public only after the owner's approval). Continues the next day where it stopped.
+# Makes original films with THIS repository's free Workers AI allocation (script + pictures), Piper TTS on the runner
+# (voice), ffmpeg on the runner (assembly), and uploads them straight to this repository's own YouTube channel.
+# No database: R2 bucket vdeo-work holds only checkpoints and a small job log. A stopped film continues the next run.
 on:
   schedule:
     - cron: "41 3 * * *"
+    - cron: "41 13 * * *"
   workflow_dispatch:
     inputs:
       films:
-        description: "Films in this run (1-5)"
-        default: "1"
+        description: "Films in this run (1-10)"
+        default: "3"
       scenes:
         description: "Scenes per film (6-24)"
-        default: "16"
+        default: "12"
+      privacy:
+        description: "private, unlisted or public"
+        default: "unlisted"
   push:
-    branches: [claude/busy-dirac-rzbiim]
+    branches: [claude/busy-dirac-rzbiim, claude/film-anak-vdeo]
     paths:
-      - "engine/**"
+      - "film/**"
       - ".github/workflows/film.yml"
 permissions:
   contents: read
@@ -35,12 +39,19 @@ jobs:
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
-      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
-      B2_BUCKET: ${{ secrets.B2_BUCKET }}
-      FILMS: ${{ inputs.films || '1' }}
-      SCENES: ${{ inputs.scenes || '16' }}
-      PRIVACY: private
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      FILMS: ${{ inputs.films || '3' }}
+      SCENES: ${{ inputs.scenes || '12' }}
+      PRIVACY: ${{ inputs.privacy || 'unlisted' }}
+      YT_DAILY_UPLOADS: "6"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,29 +59,35 @@ jobs:
           node-version: 22
       - name: ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null && ffmpeg -version | head -1
-      - name: Narration voice (Piper TTS, MIT; voice en_US ryan high from rhasspy/piper-voices)
+      - name: Narration voice (Piper TTS, MIT; en_US ryan high from rhasspy/piper-voices)
         run: |
           python3 -m pip install -q piper-tts
           mkdir -p voices
           for f in en_US-ryan-high.onnx en_US-ryan-high.onnx.json; do
-            curl -sSL -o voices/$f "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/high/$f"
+            curl -sSfL -o voices/$f "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/high/$f"
           done
           echo "The engine is ready." | python3 -m piper --model voices/en_US-ryan-high.onnx --output_file /tmp/t.wav && ls -la /tmp/t.wav
       - name: Which secrets are present (names only)
         run: |
-          for n in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN B2_KEY_ID B2_APPLICATION_KEY B2_BUCKET; do
+          for n in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN YT_CLIENT_ID YT_CLIENT_SECRET YT_REFRESH_TOKEN GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_REFRESH_TOKEN YOUTUBE_CLIENT_ID_LEEY YOUTUBE_CLIENT_SECRET_LEEY YOUTUBE_REFRESH_TOKEN_LEEY KAGGLE_USERNAME KAGGLE_KEY KAGGLE_API_TOKEN; do
             if [ -n "${!n}" ]; then echo "present: $n"; else echo "missing: $n"; fi
           done
-      - name: Make, check, store and upload
-        run: node engine/film.mjs
-      - name: Keep the newest film as a run artifact (7 days)
+      - name: Kaggle sign-in check (read only, names and counts only)
+        continue-on-error: true
+        run: |
+          if [ -n "$KAGGLE_API_TOKEN" ] || { [ -n "$KAGGLE_USERNAME" ] && [ -n "$KAGGLE_KEY" ]; }; then
+            python3 -m pip install -q kaggle
+            if kaggle kernels list --mine --page-size 5 >/tmp/k.txt 2>&1; then echo "kaggle: sign-in works ($(($(wc -l </tmp/k.txt)-2)) own kernels listed)"; else echo "kaggle: sign-in failed: $(head -c 160 /tmp/k.txt)"; fi
+          else echo "kaggle: no credentials in this repository"; fi
+      - name: Make, check and upload
+        run: node film/film.mjs
+      - name: Keep the newest film as a run artifact (3 days)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: film
           path: |
-            ${{ runner.temp }}/vdeo/*.mp4
-            ${{ runner.temp }}/vdeo/*-thumb.jpg
-            ${{ runner.temp }}/vdeo/report.json
+            ${{ runner.temp }}/film-*/report.json
+            ${{ runner.temp }}/film-*/*-thumb.jpg
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
