@@ -208,4 +208,5 @@ async function main() {
   log(`register: ${rows.map((r) => `${r.status}=${r.n}`).join(', ')} · neurons today: ${await neuronsToday()}`);
 }
 
-main().catch((e) => { console.error(e.message); process.exit(1); });
+export { assemble, check };
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) main().catch((e) => { console.error(e.message); process.exit(1); });
