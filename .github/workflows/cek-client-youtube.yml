@@ -31,3 +31,8 @@ jobs:
           echo "secret lengths: client_secret ${#CSEC}, refresh_token ${#RT}"
           r=$(curl -s https://oauth2.googleapis.com/token -d client_id="$(echo "$CID" | tr -d '[:space:]')" -d client_secret="$(echo "$CSEC" | tr -d '[:space:]')" -d refresh_token="$(echo "$RT" | tr -d '[:space:]')" -d grant_type=refresh_token)
           echo "token exchange: $(echo "$r" | jq -c '{error, error_description, has_access_token: (.access_token != null), scope}')"
+          AT=$(echo "$r" | jq -r '.access_token // empty'); [ -n "$AT" ] && echo "::add-mask::$AT"
+          if [ -n "$AT" ]; then
+            c=$(curl -s -H "Authorization: Bearer $AT" "https://www.googleapis.com/youtube/v3/channels?part=snippet,status,contentDetails&mine=true")
+            echo "channel: $(echo "$c" | jq -c '{error: .error.message, channels: [.items[]? | {id, title: .snippet.title, privacy: .status.privacyStatus, longUploads: .status.longUploadsStatus}]}')"
+          fi
