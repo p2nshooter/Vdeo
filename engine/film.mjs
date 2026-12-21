@@ -16,7 +16,7 @@ import * as yt from './youtube.mjs';
 import { b2Ready, b2Upload } from './b2.mjs';
 
 const BATAS = Math.min(Number(process.env.BATAS_NEURON || 9000), 9500);
-const SCENES = Math.max(6, Math.min(24, Number(process.env.SCENES || 14)));
+const SCENES = Math.max(6, Math.min(24, Number(process.env.SCENES || 16)));
 const FILMS = Math.max(1, Math.min(5, Number(process.env.FILMS || 1)));
 const PRIVACY = ['private', 'unlisted'].includes(process.env.PRIVACY) ? process.env.PRIVACY : 'private'; // public only after the owner's yes
 const IMAGE = '@cf/black-forest-labs/flux-2-klein-4b';
@@ -61,10 +61,10 @@ async function plan(id, n) {
   if (!(await budget(400))) return null;
   const genre = GENRES[n % GENRES.length];
   const sys = 'You are an award-winning screenwriter and documentary narrator. Write ORIGINAL stories only: no existing characters, brands, celebrities, real people, copyrighted titles or lyrics. Family-friendly. Output strict JSON only.';
-  const user = `Write a short narrated film (${SCENES} scenes, about ${Math.round(SCENES * 13 / 60)} minutes) in the genre: ${genre}.
+  const user = `Write a short narrated film (${SCENES} scenes, about ${Math.round(SCENES * 22 / 60)} minutes) in the genre: ${genre}.
 Return JSON: {"title": "max 60 chars, evocative", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
 "style": "one consistent visual style for every scene (medium, palette, lighting, lens)",
-"scenes": [{"narration": "2-3 spoken sentences, 25-40 words, vivid, present tense", "visual": "what the camera sees: subject, setting, composition, mood; no text, no logos"}]}`;
+"scenes": [{"narration": "3-4 spoken sentences, 45-65 words, vivid, present tense, flowing from the previous scene", "visual": "what the camera sees: subject, setting, composition, mood; no text, no logos"}]}`;
   const schema = { type: 'object', properties: { title: { type: 'string' }, logline: { type: 'string' }, description: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, style: { type: 'string' },
     scenes: { type: 'array', items: { type: 'object', properties: { narration: { type: 'string' }, visual: { type: 'string' } }, required: ['narration', 'visual'] } } }, required: ['title', 'logline', 'description', 'tags', 'style', 'scenes'] };
   let out = null;
