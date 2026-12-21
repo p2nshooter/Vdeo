@@ -46,8 +46,12 @@ async function budget(need) {
 }
 
 function parseJSON(text) {
-  const t = String(text).replace(/```json|```/g, '');
-  return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
+  if (text && typeof text === 'object') return text;
+  let t = String(text).replace(/```json|```/g, '');
+  t = t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1);
+  try { return JSON.parse(t); } catch { /* repair the usual model slips below */ }
+  t = t.replace(/[\u201c\u201d]/g, '"').replace(/,\s*([}\]])/g, '$1').replace(/}\s*{/g, '},{').replace(/"\s*\n\s*"/g, '","');
+  return JSON.parse(t);
 }
 
 async function plan(id, n) {
@@ -60,7 +64,14 @@ async function plan(id, n) {
 Return JSON: {"title": "max 60 chars, evocative", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
 "style": "one consistent visual style for every scene (medium, palette, lighting, lens)",
 "scenes": [{"narration": "2-3 spoken sentences, 25-40 words, vivid, present tense", "visual": "what the camera sees: subject, setting, composition, mood; no text, no logos"}]}`;
-  const out = parseJSON(await aiText(TEXT, [{ role: 'system', content: sys }, { role: 'user', content: user }], { max_tokens: 3500, temperature: 0.9 }));
+  const schema = { type: 'object', properties: { title: { type: 'string' }, logline: { type: 'string' }, description: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, style: { type: 'string' },
+    scenes: { type: 'array', items: { type: 'object', properties: { narration: { type: 'string' }, visual: { type: 'string' } }, required: ['narration', 'visual'] } } }, required: ['title', 'logline', 'description', 'tags', 'style', 'scenes'] };
+  let out = null;
+  for (let a = 0; a < 3 && !out; a += 1) {
+    const raw = await aiText(TEXT, [{ role: 'system', content: sys }, { role: 'user', content: user }], { max_tokens: 3500, temperature: a ? 0.7 : 0.9, response_format: { type: 'json_schema', json_schema: schema } });
+    try { out = parseJSON(raw); } catch (e) { log(`plan attempt ${a + 1}: ${e.message}`); }
+  }
+  if (!out) throw new Error('plan: no valid JSON after 3 attempts');
   if (!out.title || !Array.isArray(out.scenes) || out.scenes.length < 6) throw new Error('plan incomplete');
   out.scenes = out.scenes.slice(0, SCENES).map((s, i) => ({ i, narration: String(s.narration).trim(), visual: String(s.visual).trim() }));
   const doc = { id, genre, created: new Date().toISOString(), ...out };
