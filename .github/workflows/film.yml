@@ -16,7 +16,7 @@ on:
         default: "12"
       privacy:
         description: "private, unlisted or public"
-        default: "unlisted"
+        default: "public"
   push:
     branches: [claude/busy-dirac-rzbiim, claude/film-anak-vdeo, claude/film-kartun]
     paths:
@@ -50,7 +50,7 @@ jobs:
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
       FILMS: ${{ inputs.films || '3' }}
       SCENES: ${{ inputs.scenes || '12' }}
-      PRIVACY: ${{ inputs.privacy || 'unlisted' }}
+      PRIVACY: ${{ inputs.privacy || 'public' }}
       YT_DAILY_UPLOADS: "6"
     steps:
       - uses: actions/checkout@v4
