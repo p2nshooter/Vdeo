@@ -1,0 +1,26 @@
+// v-deo.my.id: original children's stories that teach one simple fact about the world, uploaded straight to the v-deo
+// YouTube channel (owner, 21 Dec 2026: no database for now, straight to YouTube, public).
+const THEMES = [
+  'a little robot who discovers how rain is made', 'a girl and her kite who see how volcanoes make islands', "a baby sea turtle's first journey to the ocean",
+  'a boy who learns where bread comes from, from seed to oven', 'a curious penguin who learns why the moon changes shape', 'two friends who build a twig bridge and learn to work together',
+  'a tiny seed that grows into the tallest tree in the forest', 'a young star who learns to shine with the others', 'a fox cub who learns why bees matter to flowers',
+  'a little train that carries kindness from village to village', "a water drop's adventure from the mountain to the sea", 'a dragonfly who teaches a pond about patience',
+  'a girl who plants a garden on her rooftop in a big city', 'a polar bear cub who learns to look after the ice', 'a snail who wins a race by never giving up',
+  "a lighthouse keeper's cat who helps ships find home", 'a boy who learns the names of the planets on a dream trip', 'a koala who learns to share his favourite tree',
+];
+export default {
+  key: 'vdeo', prefix: 'VD', bucket: 'vdeo-work', site: 'https://v-deo.my.id', label: 'v-deo.my.id',
+  scenes: 16, pace: 1.1, voice: 'voices/en_US-ryan-high.onnx',
+  category: '1', madeForKids: true, lang: 'en', tags: ['kids story', 'cartoon for kids', 'learning for kids', 'vdeo'],
+  colors: { bg: '0x0b0a09', title: '0xE6CF94', sub: '0xA99F8F' },
+  playlist: { title: 'v-deo Kids Stories', description: 'Original stories for children that teach one simple fact, made with AI.' },
+  // Kids films the earlier engine uploaded as private before the job log existed (21 Dec 2026).
+  legacyIds: ['58XeCPvPIbg', '4z83mZ3clek', '3On0FR7r0_s'],
+  system: 'You write gentle, ORIGINAL picture-book stories for children aged 3 to 8 that also teach one simple fact about the world. Simple words, warm tone, one kind lesson. No existing characters, brands, celebrities, real people, copyrighted titles or lyrics. Nothing scary, violent or unsafe to copy. Output strict JSON only.',
+  async source(n) { return { topic: THEMES[n % THEMES.length], ref: null }; },
+  brief: (src, scenes) => `Write a narrated children's story in ${scenes} scenes (about ${Math.round(scenes * 20 / 60)} minutes) about ${src.topic}. Give the main character a friendly invented name and keep the same characters and look in every scene. End with the lesson said kindly in one sentence.`,
+  imageRules: "Soft watercolor children's picture-book illustration, bright friendly colours, round shapes, gentle light, the same character design in every picture, 16:9, no text, no letters, no watermark.",
+  descriptionExtra: (p) => `What we learn: ${p.logline}`,
+  disclosure: 'An original story for children by v-deo.my.id. Script, pictures and voice were made with AI (synthetic media).',
+  endLines: ['An original story · v-deo.my.id', 'Pictures, voice and story made with AI'],
+};
