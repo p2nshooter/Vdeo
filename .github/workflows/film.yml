@@ -5,16 +5,17 @@ name: Film engine
 on:
   schedule:
     - cron: "41 3 * * *"
+    - cron: "41 13 * * *"
   workflow_dispatch:
     inputs:
       films:
         description: "Films in this run (1-5)"
-        default: "1"
+        default: "3"
       scenes:
         description: "Scenes per film (6-24)"
-        default: "16"
+        default: "12"
   push:
-    branches: [claude/busy-dirac-rzbiim]
+    branches: [claude/busy-dirac-rzbiim, claude/film-anak-vdeo]
     paths:
       - "engine/**"
       - ".github/workflows/film.yml"
@@ -38,9 +39,10 @@ jobs:
       B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
       B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
       B2_BUCKET: ${{ secrets.B2_BUCKET }}
-      FILMS: ${{ inputs.films || '1' }}
-      SCENES: ${{ inputs.scenes || '16' }}
+      FILMS: ${{ inputs.films || '3' }}
+      SCENES: ${{ inputs.scenes || '12' }}
       PRIVACY: private
+      YT_DAILY_UPLOADS: "7"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

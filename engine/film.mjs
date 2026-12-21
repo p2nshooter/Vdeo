@@ -7,7 +7,7 @@
 // • The film register is Cloudflare D1 (database "vdeo"); the finished master goes to Backblaze B2 when its keys exist.
 // • Upload to the repository's own YouTube channel, PRIVATE by default (owner approves publishing); the privacy status is
 //   read back after the upload and stored. quotaExceeded stops the queue until the next day.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ import * as yt from './youtube.mjs';
 import { b2Ready, b2Upload } from './b2.mjs';
 
 const BATAS = Math.min(Number(process.env.BATAS_NEURON || 9000), 9500);
-const SCENES = Math.max(6, Math.min(24, Number(process.env.SCENES || 16)));
+const SCENES = Math.max(6, Math.min(24, Number(process.env.SCENES || 12)));
 const FILMS = Math.max(1, Math.min(5, Number(process.env.FILMS || 1)));
 const PRIVACY = ['private', 'unlisted'].includes(process.env.PRIVACY) ? process.env.PRIVACY : 'private'; // public only after the owner's yes
 const IMAGE = '@cf/black-forest-labs/flux-2-klein-4b';
@@ -35,9 +35,12 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // Rotating genres keep the catalogue varied; the AI writes an original story inside the genre.
 const GENRES = [
-  'a quiet mystery in a lighthouse town', 'an ancient desert caravan legend', 'a hopeful near-future city story', 'a deep-ocean exploration tale',
-  'a mountain monastery parable', 'a rainforest fable about a lost seed', 'a winter train journey through the north', 'a Silk Road merchant adventure',
-  'a story of the first astronomers', 'a fishing village that keeps a secret', 'a clockmaker’s apprentice in an old European city', 'a journey across the Indonesian archipelago',
+  'a little robot who discovers how rain is made', 'a girl and her kite who travel to see how volcanoes form islands', 'a baby sea turtle\'s first journey to the ocean',
+  'a boy who learns where bread comes from, from seed to oven', 'a curious penguin who learns why the moon changes shape', 'two friends who build a bridge from twigs and learn to work together',
+  'a tiny seed that grows into the tallest tree in the forest', 'a young star who learns to shine with the others', 'a fox cub who learns why bees matter to flowers',
+  'a little train that carries kindness from village to village', 'a water drop\'s adventure from the mountain to the sea', 'a dragonfly who teaches a pond about patience',
+  'a girl who plants a garden on her rooftop in a big city', 'a polar bear cub who learns to look after the ice', 'a snail who wins a race by never giving up',
+  'a lighthouse keeper\'s cat who helps ships find home', 'a boy who learns the names of the planets on a dream trip', 'a koala who learns to share his favourite tree',
 ];
 
 async function budget(need) {
@@ -60,11 +63,11 @@ async function plan(id, n) {
   if (ck) return ck;
   if (!(await budget(400))) return null;
   const genre = GENRES[n % GENRES.length];
-  const sys = 'You are an award-winning screenwriter and documentary narrator. Write ORIGINAL stories only: no existing characters, brands, celebrities, real people, copyrighted titles or lyrics. Family-friendly. Output strict JSON only.';
-  const user = `Write a short narrated film (${SCENES} scenes, about ${Math.round(SCENES * 22 / 60)} minutes) in the genre: ${genre}.
+  const sys = 'You write gentle, ORIGINAL picture-book stories for children aged 3 to 8 that also teach one simple fact about the world. Simple words, warm tone, one kind lesson. No existing characters, brands, celebrities, real people, copyrighted titles or lyrics. Nothing scary, violent or unsafe to copy. Output strict JSON only.';
+  const user = `Write a narrated children\'s story (${SCENES} scenes, about ${Math.round(SCENES * 20 / 60)} minutes) about ${genre}. Give the main character a friendly invented name and keep the same characters and look in every scene. End with the lesson said kindly in one sentence.
 Return JSON: {"title": "max 60 chars, evocative", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
 "style": "one consistent visual style for every scene (medium, palette, lighting, lens)",
-"scenes": [{"narration": "3-4 spoken sentences, 45-65 words, vivid, present tense, flowing from the previous scene", "visual": "what the camera sees: subject, setting, composition, mood; no text, no logos"}]}`;
+"scenes": [{"narration": "3-4 spoken sentences, 40-60 words, simple words for young children, flowing from the previous scene", "visual": "what the camera sees: subject, setting, composition, mood; no text, no logos"}]}`;
   const schema = { type: 'object', properties: { title: { type: 'string' }, logline: { type: 'string' }, description: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, style: { type: 'string' },
     scenes: { type: 'array', items: { type: 'object', properties: { narration: { type: 'string' }, visual: { type: 'string' } }, required: ['narration', 'visual'] } } }, required: ['title', 'logline', 'description', 'tags', 'style', 'scenes'] };
   let out = null;
@@ -90,7 +93,7 @@ async function scene(id, p, s) {
   }
   if (!existsSync(img)) {
     if (!(await budget(250))) return false;
-    const png = await aiImage(IMAGE, `${s.visual}. ${p.style}. Cinematic film still, 16:9, high detail, no text, no watermark.`, 1344, 768, seedOf(`${id}:${s.i}`));
+    const png = await aiImage(IMAGE, `${s.visual}. ${p.style}. Soft watercolor children\'s picture-book illustration, bright friendly colours, round shapes, gentle light, the same character design in every picture, 16:9, no text, no letters, no watermark.`, 1344, 768, seedOf(`${id}:${s.i}`));
     writeFileSync(img, png);
     await r2Put(BUCKET, `films/${id}/s${s.i}.png`, png, 'image/png');
   }
@@ -160,7 +163,7 @@ function check(f, expectScenes) {
   if (!v || v.width !== 1920 || v.height !== 1080) problems.push('video stream not 1920x1080');
   if (!a) problems.push('no audio');
   if (seconds < expectScenes * 6) problems.push(`too short (${seconds.toFixed(0)} s)`);
-  const black = sh('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'blackdetect=d=8:pix_th=0.05', '-an', '-f', 'null', '-']);
+  const black = spawnSync('ffmpeg', ['-v', 'info', '-i', f, '-vf', 'blackdetect=d=8:pix_th=0.05', '-an', '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).stderr || '';
   if (/black_start/.test(black)) problems.push('long black section');
   return { ok: !problems.length, problems, seconds };
 }
@@ -186,7 +189,7 @@ async function main() {
   const day = now().slice(0, 10);
   const maxUploads = Math.floor(Number(process.env.YT_DAILY_UPLOADS || 100) * 0.9);
   for (let k = 0; k < FILMS; k += 1) {
-    const open = await d1(db, "SELECT * FROM films WHERE status NOT IN ('uploaded','failed') ORDER BY created LIMIT 1");
+    const open = await d1(db, "SELECT * FROM films WHERE status NOT IN ('uploaded','failed','quality_failed') ORDER BY created LIMIT 1");
     const id = open[0]?.id || `VD-${day.replace(/-/g, '')}-${sha(`${Date.now()}${Math.random()}`).slice(0, 6).toUpperCase()}`;
     const n = Number((await d1(db, 'SELECT COUNT(*) AS n FROM films'))[0]?.n || 0);
     const p = await plan(id, n);
@@ -207,8 +210,8 @@ async function main() {
     const used = Number((await d1(db, 'SELECT n FROM uploads WHERE day=?', [day]))[0]?.n || 0);
     if (used >= maxUploads) { log(`upload quota for today used (${used}/${maxUploads}); film stays ready`); await d1(db, 'UPDATE films SET status=?, updated=? WHERE id=?', ['ready', now(), id]); break; }
     try {
-      const desc = `${p.description}\n\n${p.logline}\n\nAn original film made by the v-deo.my.id engine. Script, images and narration were generated with AI (synthetic media).\n${SITE}`;
-      const vid = await yt.upload(final, { title: p.title, description: desc, tags: [...(p.tags || []), 'vdeo', 'AI film'], privacy: PRIVACY, lang: 'en' });
+      const desc = `${p.description}\n\n${p.logline}\n\nAn original story for children made by the v-deo.my.id engine. Script, images and narration were generated with AI (synthetic media).\n${SITE}`;
+      const vid = await yt.upload(final, { title: p.title, description: desc, tags: [...(p.tags || []), 'kids story', 'cartoon for kids', 'vdeo'], privacy: PRIVACY, lang: 'en', madeForKids: true });
       await d1(db, 'INSERT INTO uploads (day,n) VALUES (?,1) ON CONFLICT(day) DO UPDATE SET n=n+1', [day]);
       await yt.setThumbnail(vid, readFileSync(thumb)).catch(() => false);
       const st = await yt.status(vid);
