@@ -172,23 +172,22 @@ function check(f, expectScenes) {
   return { ok: !problems.length, problems, seconds };
 }
 
-// When this run publishes (privacy unlisted or public), films uploaded earlier as private are switched to it too:
-// those in the job log, and any listed in the config as made before the log existed.
+// Films this engine uploaded earlier are brought to this run's privacy when it differs (owner's choice): those in the job
+// log, and any listed in the config as made before the log existed. Never touches any other video of the channel.
 async function publishPending() {
-  if (PRIVACY === 'private') return;
   const todo = [];
   for (const key of await r2List(B, 'log/')) {
     const e = await r2GetJSON(B, key);
-    if (e?.status === 'uploaded' && e.youtube && e.privacy === 'private') todo.push({ key, e, id: e.youtube });
+    if (e?.status === 'uploaded' && e.youtube && e.privacy !== PRIVACY) todo.push({ key, e, id: e.youtube });
   }
-  const done = (await r2GetJSON(B, 'published-legacy.json')) || [];
-  for (const id of (C.legacyIds || [])) if (!done.includes(id)) todo.push({ id, legacy: true });
+  const legacy = (await r2GetJSON(B, 'legacy-privacy.json')) || {};
+  for (const id of (C.legacyIds || [])) if (legacy[id] !== PRIVACY) todo.push({ id, legacy: true });
   for (const t of todo) {
     try {
       const now2 = await yt.setPrivacy(t.id, PRIVACY, C.madeForKids);
       log(`published ${t.id}: ${now2}`);
       if (t.key) await r2PutJSON(B, t.key, { ...t.e, privacy: now2 });
-      if (t.legacy && now2 === PRIVACY) { done.push(t.id); await r2PutJSON(B, 'published-legacy.json', done); }
+      if (t.legacy) { legacy[t.id] = now2; await r2PutJSON(B, 'legacy-privacy.json', legacy); }
     } catch (e) { log(`publish ${t.id}: ${e.message}`); if (e.reason === 'quotaExceeded') break; }
   }
 }
@@ -200,7 +199,12 @@ async function main() {
   log(`bucket ${B}: ${await ensureBucket(B)} · neurons today: ${await neuronsToday()} of ${BATAS}`);
   let ch = null;
   if (yt.youtubeReady()) {
-    try { ch = await yt.channel(); log(`youtube channel: ${ch ? `${ch.title} (${ch.id}) long uploads ${ch.longUploads}` : 'none for this token'}`); }
+    try {
+      ch = await yt.channel();
+      log(`youtube channel: ${ch ? `${ch.title} (${ch.id}) long uploads ${ch.longUploads}` : 'none for this token'}`);
+      // Owner's rule 0.7 A: wrong channel = stop and report. A config with channelIds uploads only to those channels.
+      if (ch && Array.isArray(C.channelIds) && !C.channelIds.includes(ch.id)) { log(`channel ${ch.id} is not confirmed for this repository: films are made and kept, nothing is uploaded`); ch = null; }
+    }
     catch (e) { log(`youtube not usable (${e.message}): films are made and kept, the upload waits for working credentials`); }
   } else log(`youtube: secrets missing ${yt.missing().join(', ')}: films are made and kept, the upload waits`);
   if (ch) await publishPending();
