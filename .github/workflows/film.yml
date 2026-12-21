@@ -1,0 +1,68 @@
+name: Film engine
+# Makes original AI films with the FREE Workers AI allocation, assembles them with ffmpeg on the runner, records them in
+# Cloudflare D1, stores the master in Backblaze B2 (when its keys exist) and uploads to this repository's YouTube channel
+# as PRIVATE (public only after the owner's approval). Continues the next day where it stopped.
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+    inputs:
+      films:
+        description: "Films in this run (1-5)"
+        default: "1"
+      scenes:
+        description: "Scenes per film (6-24)"
+        default: "14"
+  push:
+    branches: [claude/busy-dirac-rzbiim]
+    paths:
+      - "engine/**"
+      - ".github/workflows/film.yml"
+permissions:
+  contents: read
+concurrency:
+  group: film
+  cancel-in-progress: false
+jobs:
+  film:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+      CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      B2_BUCKET: ${{ secrets.B2_BUCKET }}
+      FILMS: ${{ inputs.films || '1' }}
+      SCENES: ${{ inputs.scenes || '14' }}
+      PRIVACY: private
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null && ffmpeg -version | head -1
+      - name: Which secrets are present (names only)
+        run: |
+          for n in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN B2_KEY_ID B2_APPLICATION_KEY B2_BUCKET; do
+            if [ -n "${!n}" ]; then echo "present: $n"; else echo "missing: $n"; fi
+          done
+      - name: Make, check, store and upload
+        run: node engine/film.mjs
+      - name: Keep the newest film as a run artifact (7 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: film
+          path: |
+            ${{ runner.temp }}/vdeo/*.mp4
+            ${{ runner.temp }}/vdeo/*-thumb.jpg
+            ${{ runner.temp }}/vdeo/report.json
+          if-no-files-found: ignore
+          retention-days: 7
