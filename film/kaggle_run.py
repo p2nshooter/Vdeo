@@ -28,9 +28,16 @@ work = Path(tempfile.mkdtemp())
     'is_private': True, 'enable_gpu': True, 'enable_internet': True, 'machine_shape': 'NvidiaTeslaT4',
     'dataset_sources': [], 'kernel_sources': [], 'competition_sources': [], 'model_sources': [],
 }))
-res = api.kernels_push(str(work))
-err = getattr(res, 'error', None)
-if err: raise SystemExit(f'kaggle: push refused: {err}')
+# One Kaggle account is shared by several channels and allows 2 GPU sessions at a time: wait for a free slot.
+start_by = time.time() + float(os.environ.get('KAGGLE_SLOT_WAIT_MIN', '120')) * 60
+while True:
+    res = api.kernels_push(str(work))
+    err = getattr(res, 'error', None)
+    if not err: break
+    if 'session count' in str(err) and time.time() < start_by:
+        print('kaggle: both GPU slots of the account are busy; waiting for one', flush=True)
+        time.sleep(180); continue
+    raise SystemExit(f'kaggle: push refused: {err}')
 ref = f'{user}/{slug}'
 print('kaggle: session started (private notebook)', flush=True)
 
