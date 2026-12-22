@@ -228,7 +228,7 @@ function assemble(id, p) {
 // One animated shot: the painted background drifts slowly while the cut-out characters walk, hop, bounce or sway on it
 // (cut-out animation, the way many TV cartoons are made), with squash-and-stretch and a waddle so they feel alive.
 function cartoonShot(id, p, s, img, mp3, out, d, zoom) {
-  const W = 1920, H = 1080, ground = 1010, ch = 560;
+  const W = 1920, ground = 1010, ch = 560;
   const inputs = ['-y', '-loop', '1', '-i', img, '-i', mp3];
   const g = [`[0:v]scale=3840:-2:flags=lanczos,${zoom},format=rgba[bg0]`];
   const slots = s.cast.length === 1 ? [0.5] : [0.3, 0.68];
@@ -286,6 +286,15 @@ async function publishPending() {
   }
   const legacy = (await r2GetJSON(B, 'legacy-privacy.json')) || {};
   for (const id of (C.legacyIds || [])) if (legacy[id] !== PRIVACY) todo.push({ id, legacy: true });
+  // Owner, 22 Dec 2026: every film on the channel is public. Anything else on the channel that is not, is switched too.
+  if (PRIVACY === 'public') {
+    try {
+      for (const v of await yt.allUploads()) {
+        log(`channel video ${v.id} "${v.title}": ${v.privacy}, ${v.upload}${v.reason ? `, ${v.reason}` : ''}${v.madeForKids ? ', made for kids' : ''}`);
+        if (v.privacy !== 'public' && v.upload === 'processed' && !todo.some((t) => t.id === v.id)) todo.push({ id: v.id });
+      }
+    } catch (e) { log(`channel list: ${e.message}`); }
+  }
   for (const t of todo) {
     try {
       const now2 = await yt.setPrivacy(t.id, PRIVACY, C.madeForKids);
@@ -447,14 +456,14 @@ async function main() {
   const day = now().slice(0, 10);
   const maxUploads = Number(process.env.YT_DAILY_UPLOADS || 6);
   const report = [];
-  let why = await produce(FILMS, ch, day, maxUploads, report);
+  const why = await produce(FILMS, ch, day, maxUploads, report);
   // Workers AI's free allocation is used up: the rest of today's films get their scripts and pictures from Kaggle.
   if (why === 'quota' && report.length < FILMS && kaggleReady()) {
     cfOff = true;
     const counter = (await r2GetJSON(B, `uploads/${day}.json`)) || { n: 0 };
     const want = Math.max(0, Math.min(FILMS - report.length, ch ? maxUploads - counter.n : 1));
     if (want > 0) {
-      try { if (await kagglePrefill(want, day)) why = await produce(FILMS - report.length, ch, day, maxUploads, report); }
+      try { if (await kagglePrefill(want, day)) await produce(FILMS - report.length, ch, day, maxUploads, report); }
       catch (e) { log(`kaggle: ${e.message.slice(0, 300)}`); }
     }
   } else if (why === 'quota') log(kaggleReady() ? 'kaggle: nothing more to make today' : 'kaggle: KAGGLE_API_TOKEN is not set in this repository, so the films wait for tomorrow\'s free Workers AI allocation');
