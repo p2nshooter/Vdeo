@@ -4,8 +4,8 @@ Original AI films, made for free and uploaded automatically to the v-deo YouTube
 
 ## Film engine (`film/`, workflow `Film engine`)
 
-Original stories for children (made for kids), twice a day, uploaded straight to the v-deo YouTube channel as **unlisted**
-(owner, 21 Dec 2026: no database for now, straight to YouTube, automatic every day; NFT Museum unlisted as chosen on 21 Dec).
+Original stories for children (made for kids), twice a day, uploaded straight to the v-deo YouTube channel as **public**
+(owner, 21 Dec 2026: no database for now, straight to YouTube, automatic every day; public as the owner asked on 22 Dec).
 
 PLAN → GENERATE → ASSEMBLE → QUALITY CHECK → UPLOAD → VERIFY → LOG
 

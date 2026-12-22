@@ -59,32 +59,81 @@ function parseJSON(text) {
 const SCHEMA = { type: 'object', properties: { title: { type: 'string' }, logline: { type: 'string' }, description: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, style: { type: 'string' },
   scenes: { type: 'array', items: { type: 'object', properties: { narration: { type: 'string' }, visual: { type: 'string' } }, required: ['narration', 'visual'] } } }, required: ['title', 'logline', 'description', 'tags', 'style', 'scenes'] };
 
+const CARTOON_SCHEMA = { type: 'object', properties: { title: { type: 'string' }, logline: { type: 'string' }, description: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, style: { type: 'string' },
+  characters: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, look: { type: 'string' } }, required: ['name', 'look'] } },
+  scenes: { type: 'array', items: { type: 'object', properties: { narration: { type: 'string' }, visual: { type: 'string' }, cast: { type: 'array', items: { type: 'integer' } }, action: { type: 'string' } }, required: ['narration', 'visual', 'cast', 'action'] } } },
+  required: ['title', 'logline', 'description', 'tags', 'style', 'characters', 'scenes'] };
+const ACTIONS = ['walk_right', 'walk_left', 'enter_left', 'enter_right', 'bounce', 'jump', 'idle', 'talk'];
+
 async function plan(id, n) {
   const ck = await r2GetJSON(B, `films/${id}/plan.json`);
   if (ck) return ck;
   const src = await C.source(n, { r2GetJSON: (k) => r2GetJSON(B, k) });
   if (!src) { log('no new source material left for a film'); return null; }
   if (!(await budget(600))) return null;
-  let user = `${C.brief(src, SCENES)}
+  const classic = `${C.brief(src, SCENES)}
+Return JSON: {"title": "max 60 chars", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
+"style": "one consistent visual style for every scene (medium, palette, lighting)",
+"scenes": [${SCENES} items: {"narration": "3-4 spoken sentences, 40-60 words, flowing from the previous scene", "visual": "what the picture shows: subject, setting, composition, mood; no text, no logos"}]}`;
+  let cartoon = Boolean(C.cartoon);
+  let user = cartoon ? `${C.brief(src, SCENES)}
+This is an animated cartoon: the characters are drawn separately and move over painted backgrounds.
+Return JSON: {"title": "max 60 chars", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
+"style": "one consistent background painting style",
+"characters": [1 or 2 items: {"name": "invented name", "look": "full visual description of an ORIGINAL cartoon character: species or kind, body shape, colours, clothes, one special feature"}],
+"scenes": [${SCENES} items: {"narration": "3-4 spoken sentences, 40-60 words, flowing from the previous scene", "visual": "the background place only, with NO characters in it: setting, time of day, objects, mood; no text", "cast": [indexes of the characters in this scene, 0 or 1, at least one], "action": "one of ${ACTIONS.join(', ')}"}]}` : `${C.brief(src, SCENES)}
 Return JSON: {"title": "max 60 chars", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
 "style": "one consistent visual style for every scene (medium, palette, lighting)",
 "scenes": [${SCENES} items: {"narration": "3-4 spoken sentences, 40-60 words, flowing from the previous scene", "visual": "what the picture shows: subject, setting, composition, mood; no text, no logos"}]}`;
   let out = null;
-  for (let a = 0; a < 3 && !out; a += 1) {
-    const raw = await aiText(TEXT, [{ role: 'system', content: C.system }, { role: 'user', content: user }], { max_tokens: 3500, temperature: a ? 0.6 : 0.8, response_format: { type: 'json_schema', json_schema: SCHEMA } });
+  for (let a = 0; a < 4 && !out; a += 1) {
+    if (cartoon && a === 3) { log('cartoon script failed 3 times: this film is made as a narrated picture film'); cartoon = false; user = classic; }
+    const raw = await aiText(TEXT, [{ role: 'system', content: C.system }, { role: 'user', content: user }], { max_tokens: 3500, temperature: a ? 0.6 : 0.8, response_format: { type: 'json_schema', json_schema: cartoon ? CARTOON_SCHEMA : SCHEMA } });
     try { out = parseJSON(raw); } catch (e) { log(`plan attempt ${a + 1}: ${e.message}`); }
     if (out && (!out.title || !Array.isArray(out.scenes) || out.scenes.length < 6)) { log(`plan attempt ${a + 1}: incomplete`); out = null; }
+    if (out && cartoon && (!Array.isArray(out.characters) || !out.characters.length)) { log(`plan attempt ${a + 1}: no characters`); out = null; }
     if (out) {
       const words = out.scenes.slice(0, SCENES).map((s) => String(s.narration || '').split(/\s+/).filter(Boolean).length);
       const avg = words.reduce((x, y) => x + y, 0) / words.length;
-      if (avg < 32 && a < 2) { log(`plan attempt ${a + 1}: narration too short (${avg.toFixed(0)} words a scene), asking again`); out = null; user += '\nIMPORTANT: every scene narration MUST be 40 to 60 words (3 or 4 full sentences). Short narration is rejected.'; }
+      if (avg < 32 && a % 3 < 2) { log(`plan attempt ${a + 1}: narration too short (${avg.toFixed(0)} words a scene), asking again`); out = null; user += '\nIMPORTANT: every scene narration MUST be 40 to 60 words (3 or 4 full sentences). Short narration is rejected.'; }
     }
   }
   if (!out) throw new Error('plan: no valid script after 3 attempts');
-  out.scenes = out.scenes.slice(0, SCENES).map((s, i) => ({ i, narration: String(s.narration).trim(), visual: String(s.visual).trim() }));
-  const doc = { id, source: src.ref, topic: src.topic, extra: src.extra || null, created: now(), ...out };
+  const nc = cartoon ? Math.min(2, out.characters.length) : 0;
+  if (cartoon) out.characters = out.characters.slice(0, nc).map((c) => ({ name: String(c.name).trim(), look: String(c.look).trim() }));
+  out.scenes = out.scenes.slice(0, SCENES).map((s, i) => {
+    const sc = { i, narration: String(s.narration).trim(), visual: String(s.visual).trim() };
+    if (cartoon) {
+      const cast = [...new Set((Array.isArray(s.cast) ? s.cast : [0]).map(Number).filter((k) => k >= 0 && k < nc))];
+      sc.cast = cast.length ? cast : [0];
+      sc.action = ACTIONS.includes(s.action) ? s.action : ACTIONS[i % ACTIONS.length];
+    }
+    return sc;
+  });
+  const doc = { id, cartoon, source: src.ref, topic: src.topic, extra: src.extra || null, created: now(), ...out };
   await r2PutJSON(B, `films/${id}/plan.json`, doc);
   return doc;
+}
+
+// Cartoon characters: one picture per character on a plain background, cut out once per film (rembg, MIT, on the runner;
+// a white colour key when rembg is missing). Saved in R2 so a continued film keeps the same characters.
+async function sprites(id, p) {
+  for (let k = 0; k < p.characters.length; k += 1) {
+    const out = join(TMP, `${id}-char${k}.png`);
+    const got = await r2Get(B, `films/${id}/char${k}.png`);
+    if (got) { writeFileSync(out, got); continue; }
+    if (!(await budget(200))) return false;
+    const c = p.characters[k];
+    const raw = await aiImage(IMAGE, `${c.look}. Full body, standing, facing right, the whole character visible with space around it. ${C.characterStyle} Isolated on a plain pure white background, no ground, no shadow, no text.`, 768, 1024, seedOf(`${id}:char${k}`));
+    const rawFile = join(TMP, `${id}-char${k}-raw.png`);
+    writeFileSync(rawFile, raw);
+    try { execFileSync('rembg', ['i', rawFile, out], { stdio: ['ignore', 'ignore', 'inherit'] }); }
+    catch { sh('ffmpeg', ['-y', '-v', 'error', '-i', rawFile, '-vf', 'colorkey=0xFFFFFF:0.12:0.08,format=rgba', out]); }
+    // trim the empty border so the character's feet stand on the ground line
+    try { execFileSync('python3', ['-c', 'import sys\nfrom PIL import Image\nim=Image.open(sys.argv[1]).convert("RGBA")\nb=im.getchannel("A").point(lambda v:255 if v>24 else 0).getbbox()\nif b: im.crop(b).save(sys.argv[1])', out]); } catch { /* keep the uncropped picture */ }
+    await r2Put(B, `films/${id}/char${k}.png`, readFileSync(out), 'image/png');
+  }
+  return true;
 }
 
 async function scene(id, p, s) {
@@ -97,7 +146,8 @@ async function scene(id, p, s) {
   }
   if (!have.img) {
     if (!(await budget(200))) return false;
-    const png = await aiImage(IMAGE, `${s.visual}. ${p.style}. ${C.imageRules}`, 1344, 768, seedOf(`${id}:${s.i}`));
+    const prompt = p.cartoon ? `${s.visual}. Empty background with no characters, no people and no animals. ${p.style}. ${C.imageRules}` : `${s.visual}. ${p.style}. ${C.imageRules}`;
+    const png = await aiImage(IMAGE, prompt, 1344, 768, seedOf(`${id}:${s.i}`));
     writeFileSync(img, png, { flag: 'wx' });
     await r2Put(B, `films/${id}/s${s.i}.png`, png, 'image/png');
   }
@@ -133,7 +183,9 @@ function assemble(id, p) {
     const d = dur(mp3) + 1.2;
     const frames = Math.ceil(d * FPS);
     const zoom = s.i % 2 ? `zoompan=z='1.12-0.0009*on':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${FPS}` : `zoompan=z='1.0+0.0009*on':x='(iw-iw/zoom)*on/${frames}':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${FPS}`;
-    sh('ffmpeg', ['-y', '-loop', '1', '-i', img, '-i', mp3, '-filter_complex',
+    let drawn = false;
+    if (p.cartoon) { try { cartoonShot(id, p, s, img, mp3, out, d, zoom); drawn = true; } catch (e) { log(`scene ${s.i + 1}: cartoon shot failed, plain shot instead`); } }
+    if (!drawn) sh('ffmpeg', ['-y', '-loop', '1', '-i', img, '-i', mp3, '-filter_complex',
       `[0:v]scale=3840:-2:flags=lanczos,${zoom},fade=t=in:st=0:d=0.6,fade=t=out:st=${(d - 0.6).toFixed(2)}:d=0.6,format=yuv420p[v];[1:a]adelay=400|400,apad=pad_dur=1.2,afade=t=out:st=${(d - 0.5).toFixed(2)}:d=0.5[a]`,
       '-map', '[v]', '-map', '[a]', '-t', d.toFixed(2), '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2', out]);
     subs.push(`Dialogue: 0,${ts(t + 0.4)},${ts(t + d - 0.6)},Default,${assText(s.narration)}`);
@@ -156,6 +208,43 @@ function assemble(id, p) {
   const thumb = join(TMP, `${id}-thumb.jpg`);
   sh('ffmpeg', ['-y', '-v', 'error', '-i', join(TMP, `${id}-0.png`), '-vf', `scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,drawbox=y=ih-210:w=iw:h=210:color=black@0.55:t=fill,drawtext=text='${esc(p.title)}':fontcolor=${K.title}:fontsize=60:x=60:y=h-150`, '-frames:v', '1', '-q:v', '3', thumb]);
   return { final, thumb };
+}
+
+// One animated shot: the painted background drifts slowly while the cut-out characters walk, hop, bounce or sway on it
+// (cut-out animation, the way many TV cartoons are made), with squash-and-stretch and a waddle so they feel alive.
+function cartoonShot(id, p, s, img, mp3, out, d, zoom) {
+  const W = 1920, H = 1080, ground = 1010, ch = 560;
+  const inputs = ['-y', '-loop', '1', '-i', img, '-i', mp3];
+  const g = [`[0:v]scale=3840:-2:flags=lanczos,${zoom},format=rgba[bg0]`];
+  const slots = s.cast.length === 1 ? [0.5] : [0.3, 0.68];
+  let last = 'bg0';
+  s.cast.forEach((k, j) => {
+    inputs.push('-loop', '1', '-i', join(TMP, `${id}-char${k}.png`));
+    const a = s.action, x0 = slots[j];
+    const flip = a === 'walk_left' || a === 'enter_right' ? ',hflip' : '';
+    const wob = a.startsWith('walk') || a.startsWith('enter') ? 0.06 : a === 'talk' ? 0.025 : 0.015;
+    const sq = a === 'bounce' || a === 'jump' ? 0.06 : 0.025;
+    const sp = a === 'bounce' ? 9 : a === 'jump' ? 5 : a === 'talk' ? 7 : 4;
+    g.push(`[${2 + j}:v]format=rgba,scale=-1:${ch},scale=w='iw*(1-${sq / 2}*sin(${sp * 2}*t))':h='ih*(1+${sq}*sin(${sp * 2}*t))':eval=frame,rotate=a='${wob}*sin(${sp}*t)':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'${flip}[c${j}]`);
+    const T = d.toFixed(2);
+    const cx = (f) => `(${W}*${f}-w/2)`;
+    let x, y;
+    const base = `(${ground}-h)`;
+    if (a === 'walk_right') x = `${cx(Math.max(0.12, x0 - 0.25))}+${(0.5 * W * 0.5).toFixed(0)}*t/${T}`;
+    else if (a === 'walk_left') x = `${cx(Math.min(0.88, x0 + 0.25))}-${(0.5 * W * 0.5).toFixed(0)}*t/${T}`;
+    else if (a === 'enter_left') x = `if(lt(t,2.2),-w+(${cx(x0)}+w)*t/2.2,${cx(x0)})`;
+    else if (a === 'enter_right') x = `if(lt(t,2.2),${W}-(${W}-${cx(x0)})*t/2.2,${cx(x0)})`;
+    else x = `${cx(x0)}+12*sin(1.3*t+${j})`;
+    if (a === 'jump') y = `${base}-150*abs(sin(2.6*t+${j}))`;
+    else if (a === 'bounce') y = `${base}-45*abs(sin(${sp}*t+${j}))`;
+    else if (a.startsWith('walk') || a.startsWith('enter')) y = `${base}-22*abs(sin(7*t+${j}))`;
+    else y = `${base}-6*abs(sin(2.2*t+${j}))`;
+    g.push(`[${last}][c${j}]overlay=x='${x}':y='${y}':eval=frame:shortest=1[o${j}]`);
+    last = `o${j}`;
+  });
+  g.push(`[${last}]fade=t=in:st=0:d=0.5,fade=t=out:st=${(d - 0.5).toFixed(2)}:d=0.5,format=yuv420p[v]`);
+  g.push(`[1:a]adelay=400|400,apad=pad_dur=1.2,afade=t=out:st=${(d - 0.5).toFixed(2)}:d=0.5[a]`);
+  sh('ffmpeg', [...inputs, '-filter_complex', g.join(';'), '-map', '[v]', '-map', '[a]', '-t', d.toFixed(2), '-r', '30', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2', out]);
 }
 
 // Quality gate: resolution, audio present, minimum length, no long black section.
@@ -220,6 +309,11 @@ async function main() {
     if (!state.open) { state.open = id; await r2PutJSON(B, 'state.json', state); }
     log(`film ${id}: ${p.title} (${p.scenes.length} scenes)`);
     let done = true;
+    if (p.cartoon) {
+      let ok = false;
+      try { ok = await sprites(id, p); } catch (e) { if (/daily free allocation|"code":4006/.test(e.message)) throw e; log(`characters failed (${e.message.slice(0, 120)}): this film is made as a narrated picture film`); p.cartoon = false; ok = true; await r2PutJSON(B, `films/${id}/plan.json`, p); }
+      if (!ok) { log('AI allocation reached before the characters were drawn: continuing next run'); break; }
+    }
     for (const s of p.scenes) { if (!(await scene(id, p, s))) { done = false; break; } log(`  scene ${s.i + 1}/${p.scenes.length}`); }
     if (!done) { log('AI allocation reached: the film continues tomorrow from the last finished scene'); break; }
     const { final, thumb } = assemble(id, p);
@@ -257,6 +351,6 @@ async function main() {
 
 main().catch((e) => {
   // Workers AI says so when the free daily allocation is used up (code 4006): that is a normal stop, not a failure.
-  if (/daily free allocation|4006/.test(e.message)) { console.log(`stopped: the free Workers AI allocation for today is used up; the film continues next run`); return; }
+  if (/daily free allocation|"code":4006/.test(e.message)) { console.log(`stopped: the free Workers AI allocation for today is used up; the film continues next run (${e.message.slice(0, 160)})`); return; }
   console.error(e.message); process.exit(1);
 });
