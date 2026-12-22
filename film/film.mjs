@@ -2,6 +2,9 @@
 //
 // • Script and scene paintings come from THIS repository's Cloudflare account, inside the FREE Workers AI allocation:
 //   the account's REAL usage is read before every call and the run stops below BATAS_NEURON (default 9,000 of 10,000/day).
+// • When that free allocation is used up, the scripts and pictures are made on Kaggle's free GPU instead (kaggle.mjs,
+//   with this repository's own KAGGLE_API_TOKEN): open models only, Qwen2.5-7B-Instruct (Apache-2.0) and SDXL base 1.0
+//   (CreativeML Open RAIL++-M). Nothing is paid for.
 // • Narration: Piper TTS (MIT) on the runner's CPU, no AI allocation used.
 // • Assembly with ffmpeg on the free GitHub Actions runner (1920×1080 H.264/AAC), never in a Worker.
 // • No database: the film goes straight to this repository's own YouTube channel. R2 keeps only the working checkpoints
@@ -16,6 +19,7 @@ import { join } from 'node:path';
 import { ready, neuronsToday, aiImage, aiText, r2Put, r2Get, r2GetJSON, r2PutJSON, r2List, ensureBucket } from './cf.mjs';
 import * as yt from './youtube.mjs';
 import CONFIG from './config.mjs';
+import { kaggleReady, kaggleRun } from './kaggle.mjs';
 
 const C = CONFIG;
 const BATAS = Math.min(Number(process.env.BATAS_NEURON || 9000), 9500);
@@ -37,8 +41,10 @@ const now = () => new Date().toISOString();
 
 // Cloudflare's usage figures arrive minutes late, so this run also counts what it spent itself (measured on 21 Dec 2026:
 // about 170 neurons per FLUX.2 [klein] picture) and goes by whichever is higher.
-let spent = 0, base = null;
+let spent = 0, base = null, cfOff = false;
+const QUOTA = /daily free allocation|"code":4006/;
 async function budget(need) {
+  if (cfOff) return false;
   const used = await neuronsToday();
   if (base === null) base = used;
   const real = Math.max(used, base + spent);
@@ -99,6 +105,11 @@ Return JSON: {"title": "max 60 chars", "logline": "one sentence", "description":
     }
   }
   if (!out) throw new Error('plan: no valid script after 3 attempts');
+  return savePlan(id, src, out, cartoon);
+}
+
+// Shared by both script makers (Workers AI above, Kaggle below): trims the script to the scene count and checks the cast.
+async function savePlan(id, src, out, cartoon) {
   const nc = cartoon ? Math.min(2, out.characters.length) : 0;
   if (cartoon) out.characters = out.characters.slice(0, nc).map((c) => ({ name: String(c.name).trim(), look: String(c.look).trim() }));
   out.scenes = out.scenes.slice(0, SCENES).map((s, i) => {
@@ -117,6 +128,13 @@ Return JSON: {"title": "max 60 chars", "logline": "one sentence", "description":
 
 // Cartoon characters: one picture per character on a plain background, cut out once per film (rembg, MIT, on the runner;
 // a white colour key when rembg is missing). Saved in R2 so a continued film keeps the same characters.
+function cutOut(rawFile, out) {
+  try { execFileSync('rembg', ['i', rawFile, out], { stdio: ['ignore', 'ignore', 'inherit'] }); }
+  catch { sh('ffmpeg', ['-y', '-v', 'error', '-i', rawFile, '-vf', 'colorkey=0xFFFFFF:0.12:0.08,format=rgba', out]); }
+  // trim the empty border so the character's feet stand on the ground line
+  try { execFileSync('python3', ['-c', 'import sys\nfrom PIL import Image\nim=Image.open(sys.argv[1]).convert("RGBA")\nb=im.getchannel("A").point(lambda v:255 if v>24 else 0).getbbox()\nif b: im.crop(b).save(sys.argv[1])', out]); } catch { /* keep the uncropped picture */ }
+}
+
 async function sprites(id, p) {
   for (let k = 0; k < p.characters.length; k += 1) {
     const out = join(TMP, `${id}-char${k}.png`);
@@ -127,10 +145,7 @@ async function sprites(id, p) {
     const raw = await aiImage(IMAGE, `${c.look}. Full body, standing, facing right, the whole character visible with space around it. ${C.characterStyle} Isolated on a plain pure white background, no ground, no shadow, no text.`, 768, 1024, seedOf(`${id}:char${k}`));
     const rawFile = join(TMP, `${id}-char${k}-raw.png`);
     writeFileSync(rawFile, raw);
-    try { execFileSync('rembg', ['i', rawFile, out], { stdio: ['ignore', 'ignore', 'inherit'] }); }
-    catch { sh('ffmpeg', ['-y', '-v', 'error', '-i', rawFile, '-vf', 'colorkey=0xFFFFFF:0.12:0.08,format=rgba', out]); }
-    // trim the empty border so the character's feet stand on the ground line
-    try { execFileSync('python3', ['-c', 'import sys\nfrom PIL import Image\nim=Image.open(sys.argv[1]).convert("RGBA")\nb=im.getchannel("A").point(lambda v:255 if v>24 else 0).getbbox()\nif b: im.crop(b).save(sys.argv[1])', out]); } catch { /* keep the uncropped picture */ }
+    cutOut(rawFile, out);
     await r2Put(B, `films/${id}/char${k}.png`, readFileSync(out), 'image/png');
   }
   return true;
@@ -281,7 +296,134 @@ async function publishPending() {
   }
 }
 
+// Kaggle path: makes the next films' scripts and pictures on Kaggle's free GPU in one session, then stores them as the
+// same R2 checkpoints the Workers AI path writes, so the rest of the engine (voice, ffmpeg, upload) runs unchanged.
+async function kagglePrefill(count, day) {
+  const state = (await r2GetJSON(B, 'state.json')) || { n: 0, open: null, ready: [] };
+  state.ready = state.ready || [];
+  const jobs = [];
+  const base = { system: C.system, imageRules: C.imageRules, characterStyle: C.characterStyle || '', scenes: SCENES, actions: ACTIONS };
+  // a film that stopped half-way keeps its script and finished pictures: Kaggle paints only what is missing
+  for (const id of [state.open, ...state.ready].filter(Boolean)) {
+    const p = await r2GetJSON(B, `films/${id}/plan.json`);
+    if (!p) continue;
+    const scenes = [];
+    for (const s of p.scenes) if (!(await r2Get(B, `films/${id}/s${s.i}.png`))) scenes.push(s.i);
+    const chars = [];
+    if (p.cartoon) for (let k = 0; k < p.characters.length; k += 1) if (!(await r2Get(B, `films/${id}/char${k}.png`))) chars.push(k);
+    if (scenes.length || chars.length) jobs.push({ ...base, id, cartoon: Boolean(p.cartoon), plan: p, scenesNeeded: scenes, charsNeeded: chars });
+  }
+  const taken = new Set();
+  let n = state.n + [state.open, ...state.ready].filter(Boolean).length;
+  for (let tries = 0; jobs.filter((j) => !j.plan).length < count && tries < count * 3; tries += 1, n += 1) {
+    const src = await C.source(n, { r2GetJSON: (k) => r2GetJSON(B, k) });
+    if (!src) break;
+    if (src.ref && taken.has(src.ref)) continue;
+    if (src.ref) taken.add(src.ref);
+    const cartoon = Boolean(C.cartoon);
+    const id = `${C.prefix}-${day.replace(/-/g, '')}-${sha(`${Date.now()}${Math.random()}`).slice(0, 6).toUpperCase()}`;
+    const brief = C.brief(src, SCENES);
+    const user = cartoon ? `${brief}
+This is an animated cartoon: the characters are drawn separately and move over painted backgrounds.
+Return JSON only: {"title": "max 60 chars", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"], "style": "one consistent background painting style", "characters": [1 or 2 items: {"name": "invented name", "look": "full visual description of an ORIGINAL cartoon character: species or kind, body shape, colours, clothes, one special feature"}], "scenes": [${SCENES} items: {"narration": "3-4 spoken sentences, 40-60 words, flowing from the previous scene", "visual": "the background place only, with NO characters in it: setting, time of day, objects, mood; no text", "cast": [indexes of the characters in this scene, 0 or 1, at least one], "action": "one of ${ACTIONS.join(', ')}"}]}` : `${brief}
+Return JSON only: {"title": "max 60 chars", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"], "style": "one consistent visual style for every scene (medium, palette, lighting)", "scenes": [${SCENES} items: {"narration": "3-4 spoken sentences, 40-60 words, flowing from the previous scene", "visual": "what the picture shows: subject, setting, composition, mood; no text, no logos"}]}`;
+    jobs.push({ ...base, id, cartoon, user, src });
+  }
+  if (!jobs.length) { log('kaggle: nothing to make'); return 0; }
+  log(`kaggle: ${jobs.length} film(s) go to a Kaggle GPU session (${jobs.filter((j) => j.plan).length} to finish, ${jobs.filter((j) => !j.plan).length} new)`);
+  const outDir = await kaggleRun(`${C.key}`, jobs.map(({ src, ...j }) => j), TMP, log);
+  let made = 0;
+  for (const j of jobs) {
+    const dir = join(outDir, j.id);
+    let p = j.plan;
+    if (!p) {
+      let out = null;
+      try { out = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8')); } catch { log(`kaggle: no script came back for ${j.id}`); continue; }
+      if (!out?.title || !Array.isArray(out.scenes) || out.scenes.length < 6 || (j.cartoon && !out.characters?.length)) { log(`kaggle: the script for ${j.id} is incomplete`); continue; }
+      p = await savePlan(j.id, j.src, out, j.cartoon);
+    }
+    let complete = true;
+    for (const s of p.scenes) {
+      if (await r2Get(B, `films/${j.id}/s${s.i}.png`)) continue;
+      try { await r2Put(B, `films/${j.id}/s${s.i}.png`, readFileSync(join(dir, `s${s.i}.png`)), 'image/png'); } catch { complete = false; }
+    }
+    if (p.cartoon) for (let k = 0; k < p.characters.length; k += 1) {
+      if (await r2Get(B, `films/${j.id}/char${k}.png`)) continue;
+      const raw = join(dir, `char${k}.png`), cut = join(TMP, `${j.id}-char${k}.png`);
+      try { readFileSync(raw); } catch { complete = false; continue; }
+      cutOut(raw, cut);
+      await r2Put(B, `films/${j.id}/char${k}.png`, readFileSync(cut), 'image/png');
+    }
+    if (!complete) { log(`kaggle: some pictures for ${j.id} did not come back; the rest waits for the next run`); continue; }
+    const st = (await r2GetJSON(B, 'state.json')) || { n: 0, open: null, ready: [] };
+    st.ready = st.ready || [];
+    if (st.open !== j.id && !st.ready.includes(j.id)) { st.ready.push(j.id); await r2PutJSON(B, 'state.json', st); }
+    made += 1;
+    log(`kaggle: ${j.id} ready: ${p.title}`);
+  }
+  return made;
+}
+
 const jobLog = (day, id, doc) => r2PutJSON(B, `log/${day}/${id}.json`, { id, ...doc, time: now() });
+
+// Makes and uploads films until `limit` are done or something stops it. Returns why it stopped:
+// 'done', 'quota' (free Workers AI allocation used up), 'uploads' (YouTube daily limit), 'youtube' (no channel), 'nosource'.
+async function produce(limit, ch, day, maxUploads, report) {
+  const start = report.length;
+  try {
+    while (report.length - start < limit) {
+      const state = (await r2GetJSON(B, 'state.json')) || { n: 0, open: null, ready: [] };
+      // A film that is finished but waited for the quota goes first.
+      state.ready = state.ready || [];
+      if (!state.open && state.ready.length) { state.open = state.ready.shift(); await r2PutJSON(B, 'state.json', state); }
+      const id = state.open || `${C.prefix}-${day.replace(/-/g, '')}-${sha(`${Date.now()}${Math.random()}`).slice(0, 6).toUpperCase()}`;
+      const p = await plan(id, state.n);
+      if (!p) return cfOff || spent > 0 || (await neuronsToday()) + 600 > BATAS ? 'quota' : 'nosource';
+      if (!state.open) { state.open = id; await r2PutJSON(B, 'state.json', state); }
+      log(`film ${id}: ${p.title} (${p.scenes.length} scenes)`);
+      let done = true;
+      if (p.cartoon) {
+        let ok = false;
+        try { ok = await sprites(id, p); } catch (e) { if (QUOTA.test(e.message)) throw e; log(`characters failed (${e.message.slice(0, 120)}): this film is made as a narrated picture film`); p.cartoon = false; ok = true; await r2PutJSON(B, `films/${id}/plan.json`, p); }
+        if (!ok) { log('AI allocation reached before the characters were drawn'); return 'quota'; }
+      }
+      for (const s of p.scenes) { if (!(await scene(id, p, s))) { done = false; break; } log(`  scene ${s.i + 1}/${p.scenes.length}`); }
+      if (!done) { log('AI allocation reached: the film continues from the last finished scene'); return 'quota'; }
+      const { final, thumb } = assemble(id, p);
+      const q = check(final, p.scenes.length);
+      if (!q.ok) { log(`quality: ${q.problems.join('; ')}`); await jobLog(day, id, { title: p.title, status: 'quality_failed', problems: q.problems }); state.open = null; state.n += 1; await r2PutJSON(B, 'state.json', state); continue; }
+      log(`assembled ${Math.round(q.seconds)} s`);
+      if (!ch) { await jobLog(day, id, { title: p.title, status: 'ready_no_youtube', seconds: q.seconds }); report.push({ id, title: p.title, status: 'ready_no_youtube' }); return 'youtube'; }
+      const counter = (await r2GetJSON(B, `uploads/${day}.json`)) || { n: 0 };
+      if (counter.n >= maxUploads) { log(`uploads today ${counter.n}/${maxUploads}: the film waits for tomorrow`); return 'uploads'; }
+      try {
+        const desc = `${p.description}\n\n${C.descriptionExtra(p)}\n\n${C.disclosure}\n${C.site}`;
+        const vid = await yt.upload(final, { title: p.title, description: desc, tags: [...(p.tags || []), ...C.tags], privacy: PRIVACY, lang: C.lang || 'en', categoryId: C.category, madeForKids: C.madeForKids });
+        counter.n += 1;
+        await r2PutJSON(B, `uploads/${day}.json`, counter);
+        const thumbOk = await yt.setThumbnail(vid, readFileSync(thumb)).catch(() => false);
+        if (C.playlist) { try { const pl = await yt.playlist(C.playlist.title, C.playlist.description); await yt.addToPlaylist(pl, vid); } catch (e) { log(`playlist: ${e.message}`); } }
+        const st = await yt.status(vid);
+        log(`youtube: ${vid} privacy=${st?.privacy} upload=${st?.upload} thumbnail=${thumbOk}`);
+        if (PRIVACY !== 'private' && st?.privacy === 'private') log(`NOTE: asked for ${PRIVACY} but YouTube reports private (the API project may still be unaudited)`);
+        await jobLog(day, id, { title: p.title, status: 'uploaded', youtube: vid, privacy: st?.privacy, seconds: q.seconds, source: p.source });
+        report.push({ id, title: p.title, youtube: vid, privacy: st?.privacy, seconds: Math.round(q.seconds) });
+        if (p.source) await r2PutJSON(B, `used/${p.source}.json`, { id, youtube: vid, time: now() });
+        state.open = null; state.n += 1;
+        await r2PutJSON(B, 'state.json', state);
+      } catch (e) {
+        log(`upload failed: ${e.message}`);
+        await jobLog(day, id, { title: p.title, status: 'upload_failed', error: e.message.slice(0, 200) });
+        if (e.reason === 'quotaExceeded' || e.reason === 'uploadLimitExceeded') return 'uploads';
+        throw e;
+      }
+    }
+  } catch (e) {
+    if (QUOTA.test(e.message)) { log(`Workers AI: the free allocation for today is used up (${e.message.slice(0, 120)})`); return 'quota'; }
+    throw e;
+  }
+  return 'done';
+}
 
 async function main() {
   if (!ready()) throw new Error('Cloudflare secrets missing: CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (or CLOUDFLARE_EMAIL + CLOUDFLARE_API_KEY)');
@@ -290,9 +432,9 @@ async function main() {
   if (yt.youtubeReady()) {
     try {
       ch = await yt.channel();
-      log(`youtube channel: ${ch ? `${ch.title} (${ch.id}) long uploads ${ch.longUploads}` : 'none for this token'}`);
+      log(`youtube channel: ${ch ? `${ch.title} ${ch.handle || ''} (${ch.id}) long uploads ${ch.longUploads}` : 'none for this token'}`);
       // Owner's rule 0.7 A: wrong channel = stop and report. A config with channelIds uploads only to those channels.
-      if (ch && Array.isArray(C.channelIds) && !C.channelIds.includes(ch.id)) { log(`channel ${ch.id} is not confirmed for this repository: films are made and kept, nothing is uploaded`); ch = null; }
+      if (ch && Array.isArray(C.channelIds) && !C.channelIds.includes(ch.id) && !(C.channelHandles || []).includes(ch.handle)) { log(`channel ${ch.id} is not confirmed for this repository: films are made and kept, nothing is uploaded`); ch = null; }
     }
     catch (e) { log(`youtube not usable (${e.message}): films are made and kept, the upload waits for working credentials`); }
   } else log(`youtube: secrets missing ${yt.missing().join(', ')}: films are made and kept, the upload waits`);
@@ -300,57 +442,24 @@ async function main() {
   const day = now().slice(0, 10);
   const maxUploads = Number(process.env.YT_DAILY_UPLOADS || 6);
   const report = [];
-  for (let k = 0; k < FILMS; k += 1) {
-    const state = (await r2GetJSON(B, 'state.json')) || { n: 0, open: null, ready: [] };
-    // A film that is finished but waited for the quota goes first.
-    const id = state.open || `${C.prefix}-${day.replace(/-/g, '')}-${sha(`${Date.now()}${Math.random()}`).slice(0, 6).toUpperCase()}`;
-    const p = await plan(id, state.n);
-    if (!p) break;
-    if (!state.open) { state.open = id; await r2PutJSON(B, 'state.json', state); }
-    log(`film ${id}: ${p.title} (${p.scenes.length} scenes)`);
-    let done = true;
-    if (p.cartoon) {
-      let ok = false;
-      try { ok = await sprites(id, p); } catch (e) { if (/daily free allocation|"code":4006/.test(e.message)) throw e; log(`characters failed (${e.message.slice(0, 120)}): this film is made as a narrated picture film`); p.cartoon = false; ok = true; await r2PutJSON(B, `films/${id}/plan.json`, p); }
-      if (!ok) { log('AI allocation reached before the characters were drawn: continuing next run'); break; }
-    }
-    for (const s of p.scenes) { if (!(await scene(id, p, s))) { done = false; break; } log(`  scene ${s.i + 1}/${p.scenes.length}`); }
-    if (!done) { log('AI allocation reached: the film continues tomorrow from the last finished scene'); break; }
-    const { final, thumb } = assemble(id, p);
-    const q = check(final, p.scenes.length);
-    if (!q.ok) { log(`quality: ${q.problems.join('; ')}`); await jobLog(day, id, { title: p.title, status: 'quality_failed', problems: q.problems }); state.open = null; state.n += 1; await r2PutJSON(B, 'state.json', state); continue; }
-    log(`assembled ${Math.round(q.seconds)} s`);
-    if (!ch) { await jobLog(day, id, { title: p.title, status: 'ready_no_youtube', seconds: q.seconds }); report.push({ id, title: p.title, status: 'ready_no_youtube' }); break; }
+  let why = await produce(FILMS, ch, day, maxUploads, report);
+  // Workers AI's free allocation is used up: the rest of today's films get their scripts and pictures from Kaggle.
+  if (why === 'quota' && report.length < FILMS && kaggleReady()) {
+    cfOff = true;
     const counter = (await r2GetJSON(B, `uploads/${day}.json`)) || { n: 0 };
-    if (counter.n >= maxUploads) { log(`uploads today ${counter.n}/${maxUploads}: the film waits for tomorrow`); break; }
-    try {
-      const desc = `${p.description}\n\n${C.descriptionExtra(p)}\n\n${C.disclosure}\n${C.site}`;
-      const vid = await yt.upload(final, { title: p.title, description: desc, tags: [...(p.tags || []), ...C.tags], privacy: PRIVACY, lang: C.lang || 'en', categoryId: C.category, madeForKids: C.madeForKids });
-      counter.n += 1;
-      await r2PutJSON(B, `uploads/${day}.json`, counter);
-      const thumbOk = await yt.setThumbnail(vid, readFileSync(thumb)).catch(() => false);
-      if (C.playlist) { try { const pl = await yt.playlist(C.playlist.title, C.playlist.description); await yt.addToPlaylist(pl, vid); } catch (e) { log(`playlist: ${e.message}`); } }
-      const st = await yt.status(vid);
-      log(`youtube: ${vid} privacy=${st?.privacy} upload=${st?.upload} thumbnail=${thumbOk}`);
-      if (PRIVACY !== 'private' && st?.privacy === 'private') log(`NOTE: asked for ${PRIVACY} but YouTube reports private (the API project may still be unaudited)`);
-      await jobLog(day, id, { title: p.title, status: 'uploaded', youtube: vid, privacy: st?.privacy, seconds: q.seconds, source: p.source });
-      report.push({ id, title: p.title, youtube: vid, privacy: st?.privacy, seconds: Math.round(q.seconds) });
-      if (p.source) await r2PutJSON(B, `used/${p.source}.json`, { id, youtube: vid, time: now() });
-      state.open = null; state.n += 1;
-      await r2PutJSON(B, 'state.json', state);
-    } catch (e) {
-      log(`upload failed: ${e.message}`);
-      await jobLog(day, id, { title: p.title, status: 'upload_failed', error: e.message.slice(0, 200) });
-      if (e.reason === 'quotaExceeded' || e.reason === 'uploadLimitExceeded') break;
-      throw e;
+    const want = Math.max(0, Math.min(FILMS - report.length, ch ? maxUploads - counter.n : 1));
+    if (want > 0) {
+      try { if (await kagglePrefill(want, day)) why = await produce(FILMS - report.length, ch, day, maxUploads, report); }
+      catch (e) { log(`kaggle: ${e.message.slice(0, 300)}`); }
     }
-  }
+  } else if (why === 'quota') log(kaggleReady() ? 'kaggle: nothing more to make today' : 'kaggle: KAGGLE_API_TOKEN is not set in this repository, so the films wait for tomorrow\'s free Workers AI allocation');
+
   writeFileSync(join(TMP, 'report.json'), JSON.stringify({ day, films: report, neurons: await neuronsToday() }, null, 2));
   log(`this run: ${report.length} film(s) · neurons today: ${await neuronsToday()}`);
 }
 
 main().catch((e) => {
   // Workers AI says so when the free daily allocation is used up (code 4006): that is a normal stop, not a failure.
-  if (/daily free allocation|"code":4006/.test(e.message)) { console.log(`stopped: the free Workers AI allocation for today is used up; the film continues next run (${e.message.slice(0, 160)})`); return; }
+  if (QUOTA.test(e.message)) { console.log(`stopped: the free Workers AI allocation for today is used up; the film continues next run (${e.message.slice(0, 160)})`); return; }
   console.error(e.message); process.exit(1);
 });

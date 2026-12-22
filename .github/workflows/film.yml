@@ -75,13 +75,8 @@ jobs:
           for n in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN YT_CLIENT_ID YT_CLIENT_SECRET YT_REFRESH_TOKEN GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_REFRESH_TOKEN YOUTUBE_CLIENT_ID_LEEY YOUTUBE_CLIENT_SECRET_LEEY YOUTUBE_REFRESH_TOKEN_LEEY KAGGLE_USERNAME KAGGLE_KEY KAGGLE_API_TOKEN; do
             if [ -n "${!n}" ]; then echo "present: $n"; else echo "missing: $n"; fi
           done
-      - name: Kaggle sign-in check (read only, names and counts only)
-        continue-on-error: true
-        run: |
-          if [ -n "$KAGGLE_API_TOKEN" ] || { [ -n "$KAGGLE_USERNAME" ] && [ -n "$KAGGLE_KEY" ]; }; then
-            python3 -m pip install -q kaggle
-            if kaggle kernels list --mine --page-size 5 >/tmp/k.txt 2>&1; then echo "kaggle: sign-in works ($(($(wc -l </tmp/k.txt)-2)) own kernels listed)"; else echo "kaggle: sign-in failed: $(head -c 160 /tmp/k.txt)"; fi
-          else echo "kaggle: no credentials in this repository"; fi
+      - name: Kaggle client (used only when the free Workers AI allocation is used up)
+        run: python3 -m pip install -q "kaggle>=2.2" && echo "kaggle client ready"
       - name: Make, check and upload
         run: node film/film.mjs
       - name: Keep the newest film as a run artifact (3 days)
