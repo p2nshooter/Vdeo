@@ -340,6 +340,6 @@ async function main() {
 
 main().catch((e) => {
   // Workers AI says so when the free daily allocation is used up (code 4006): that is a normal stop, not a failure.
-  if (/daily free allocation|4006/.test(e.message)) { console.log(`stopped: the free Workers AI allocation for today is used up; the film continues next run`); return; }
+  if (/daily free allocation|"code":4006/.test(e.message)) { console.log(`stopped: the free Workers AI allocation for today is used up; the film continues next run (${e.message.slice(0, 160)})`); return; }
   console.error(e.message); process.exit(1);
 });
