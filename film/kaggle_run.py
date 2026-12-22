@@ -1,10 +1,11 @@
 # Pushes film/kaggle_gen.py to a private Kaggle GPU session, waits for it, and downloads its pictures and scripts.
-# Usage: python3 kaggle_run.py <key> <jobs.json> <out dir>
+# Usage: python3 kaggle_run.py <key> <jobs.json> <out dir> [generator.py]
 # Uses only this repository's own KAGGLE_API_TOKEN (or KAGGLE_USERNAME + KAGGLE_KEY). The token is never printed.
 import base64, json, os, re, sys, tempfile, time
 from pathlib import Path
 
 key, jobs_file, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+gen = sys.argv[4] if len(sys.argv) > 4 else 'kaggle_gen.py'
 raw = os.environ.get('KAGGLE_API_TOKEN', '')
 m = re.search(r'KGAT_[A-Za-z0-9]+', raw)
 if m: os.environ['KAGGLE_API_TOKEN'] = m.group(0)  # the stored value may carry extra text around the token
@@ -19,7 +20,7 @@ user = api.get_config_value('username')
 if not user: raise SystemExit('kaggle: signed in, but the account name could not be read')
 
 jobs = Path(jobs_file).read_text()
-code = (Path(__file__).with_name('kaggle_gen.py')).read_text().replace('__JOBS__', base64.b64encode(jobs.encode()).decode())
+code = (Path(__file__).with_name(gen)).read_text().replace('__JOBS__', base64.b64encode(jobs.encode()).decode())
 slug = f'film-{re.sub(r"[^a-z0-9]+", "-", key.lower())}-{time.strftime("%Y%m%d-%H%M", time.gmtime())}'
 work = Path(tempfile.mkdtemp())
 (work / 'film.py').write_text(code)

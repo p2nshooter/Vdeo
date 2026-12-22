@@ -24,6 +24,7 @@ import { kaggleReady, kaggleRun } from './kaggle.mjs';
 const C = CONFIG;
 const BATAS = Math.min(Number(process.env.BATAS_NEURON || 9000), 9500);
 const SCENES = Math.max(6, Math.min(24, Number(process.env.SCENES || C.scenes || 12)));
+const SHOTS = Math.max(6, Math.min(30, Number(process.env.SHOTS || C.shots || 18)));
 const FILMS = Math.max(1, Math.min(10, Number(process.env.FILMS || 3)));
 const PRIVACY = ['private', 'unlisted', 'public'].includes(process.env.PRIVACY) ? process.env.PRIVACY : 'private';
 const IMAGE = '@cf/black-forest-labs/flux-2-klein-4b';
@@ -439,6 +440,58 @@ async function produce(limit, ch, day, maxUploads, report) {
   return 'done';
 }
 
+// ── Animated cartoon episodes (owner, 22 Dec 2026: "bikin film kartun ... yg bergerak") ────────────────────────────
+// The whole episode (script, keyframes, moving shots, voices, music) is made in one private notebook on Kaggle's free
+// GPU (episode_gen.py); the runner adds the title and end cards at 1920x1080 and uploads. One episode a channel a day,
+// so the shared free GPU hours last the week. Free only: if Kaggle is refused or out of hours, the day is skipped.
+async function animated(ch, day, maxUploads, report) {
+  const perDay = Number(process.env.EPISODES_PER_DAY || C.episodesPerDay || 1);
+  const done = (await r2GetJSON(B, `anim/${day}.json`)) || { n: 0 };
+  if (done.n >= perDay) { log(`animated: ${done.n}/${perDay} episode(s) already made today`); return; }
+  if (!kaggleReady()) { log('animated: KAGGLE_API_TOKEN is not set in this repository; nothing is made'); return; }
+  if (ch) { const counter = (await r2GetJSON(B, `uploads/${day}.json`)) || { n: 0 }; if (counter.n >= maxUploads) { log('uploads today reached the limit'); return; } }
+  const state = (await r2GetJSON(B, 'state.json')) || { n: 0, open: null, ready: [] };
+  const src = await C.source(state.n, { r2GetJSON: (k) => r2GetJSON(B, k) });
+  if (!src) { log('no new source material left for an episode'); return; }
+  const id = `${C.prefix}-${day.replace(/-/g, '')}-${sha(`${Date.now()}${Math.random()}`).slice(0, 6).toUpperCase()}`;
+  const job = { id, brief: C.animBrief ? C.animBrief(src) : C.brief(src, SHOTS), system: C.system, cast: C.cast || [], voices: C.voices, style: C.animStyle, shots: SHOTS, music: C.music ?? 0.18 };
+  log(`animated: episode ${id} goes to a Kaggle GPU session (${SHOTS} shots, ${(C.cast || []).map((c) => c.key).join(' and ') || 'narrator'})`);
+  const outDir = await kaggleRun(C.key, [job], TMP, log, 'episode_gen.py');
+  const d = join(outDir, id);
+  let p;
+  try { p = JSON.parse(readFileSync(join(d, 'plan.json'), 'utf8')); readFileSync(join(d, 'episode.mp4')); } catch { log('animated: no episode came back from Kaggle; trying again next run'); return; }
+  const W = 1920, H = 1080, K = C.colors, title = join(TMP, `${id}-title.mp4`), end = join(TMP, `${id}-end.mp4`), body = join(TMP, `${id}-body.mp4`), final = join(TMP, `${id}.mp4`);
+  const card = (out, secs, vf) => sh('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=${K.bg}:s=${W}x${H}:d=${secs}:r=24`, '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', String(secs), '-vf', vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-shortest', out]);
+  card(title, 4, `drawtext=text='${esc(p.title)}':fontcolor=${K.title}:fontsize=80:x=(w-tw)/2:y=(h-th)/2-30,drawtext=text='${esc(C.label)}':fontcolor=${K.sub}:fontsize=34:x=(w-tw)/2:y=(h/2)+70`);
+  const [l1, l2] = C.endLines;
+  card(end, 5, `drawtext=text='${esc(p.title)}':fontcolor=${K.title}:fontsize=56:x=(w-tw)/2:y=h/2-90,drawtext=text='${esc(l1)}':fontcolor=0xEFE7D8:fontsize=36:x=(w-tw)/2:y=h/2,drawtext=text='${esc(l2)}':fontcolor=${K.sub}:fontsize=28:x=(w-tw)/2:y=h/2+70`);
+  sh('ffmpeg', ['-y', '-v', 'error', '-i', join(d, 'episode.mp4'), '-vf', `scale=${W}:${H}:flags=lanczos,fps=24`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-c:a', 'aac', '-ar', '44100', '-ac', '2', body]);
+  const list = join(TMP, `${id}-list.txt`);
+  writeFileSync(list, [title, body, end].map((f) => `file '${f}'`).join('\n'));
+  sh('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', final]);
+  const thumb = join(TMP, `${id}-thumb.jpg`);
+  sh('ffmpeg', ['-y', '-v', 'error', '-i', join(d, 'thumb.png'), '-vf', `scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,drawbox=y=ih-210:w=iw:h=210:color=black@0.55:t=fill,drawtext=text='${esc(p.title)}':fontcolor=${K.title}:fontsize=60:x=60:y=h-150`, '-frames:v', '1', '-q:v', '3', thumb]);
+  const q = check(final, 3);
+  if (!q.ok) { log(`quality: ${q.problems.join('; ')}`); await jobLog(day, id, { title: p.title, status: 'quality_failed', problems: q.problems }); return; }
+  log(`animated: ${p.title}, ${Math.round(q.seconds)} s`);
+  await r2PutJSON(B, `films/${id}/plan.json`, { id, animated: true, source: src.ref, topic: src.topic, extra: src.extra || null, created: now(), ...p });
+  await r2Put(B, `films/${id}/s0.png`, readFileSync(join(d, 'thumb.png')), 'image/png');
+  done.n += 1; await r2PutJSON(B, `anim/${day}.json`, done);
+  state.n += 1; await r2PutJSON(B, 'state.json', state);
+  if (!ch) { await jobLog(day, id, { title: p.title, status: 'ready_no_youtube', seconds: q.seconds }); return; }
+  const doc = { ...p, logline: p.description?.split(/(?<=\.)\s/)[0] || '', extra: src.extra || null };
+  const desc = `${p.description}\n\n${C.descriptionExtra(doc)}\n\n${C.disclosure}\n${C.site}\n\n${C.tags.slice(0, 5).map((t) => `#${t.replace(/[^\p{L}\p{N}]+/gu, '')}`).join(' ')}`;
+  const vid = await yt.upload(final, { title: p.title, description: desc, tags: [...new Set([...(p.tags || []), ...C.tags])].slice(0, 25), privacy: PRIVACY, lang: C.lang || 'en', categoryId: C.category, madeForKids: C.madeForKids });
+  const counter = (await r2GetJSON(B, `uploads/${day}.json`)) || { n: 0 }; counter.n += 1; await r2PutJSON(B, `uploads/${day}.json`, counter);
+  const thumbOk = await yt.setThumbnail(vid, readFileSync(thumb)).catch((e) => { log(e.message); return false; });
+  if (C.playlist) { try { const pl = await yt.playlist(C.playlist.title, C.playlist.description); await yt.addToPlaylist(pl, vid); } catch (e) { log(`playlist: ${e.message}`); } }
+  const st = await yt.status(vid);
+  log(`youtube: ${vid} privacy=${st?.privacy} upload=${st?.upload} thumbnail=${thumbOk}`);
+  await jobLog(day, id, { title: p.title, status: 'uploaded', youtube: vid, privacy: st?.privacy, seconds: q.seconds, source: src.ref, animated: true });
+  if (src.ref) await r2PutJSON(B, `used/${src.ref}.json`, { id, youtube: vid, time: now() });
+  report.push({ id, title: p.title, youtube: vid, privacy: st?.privacy, seconds: Math.round(q.seconds) });
+}
+
 async function main() {
   if (!ready()) throw new Error('Cloudflare secrets missing: CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (or CLOUDFLARE_EMAIL + CLOUDFLARE_API_KEY)');
   log(`bucket ${B}: ${await ensureBucket(B)} · neurons today: ${await neuronsToday()} of ${BATAS}`);
@@ -456,6 +509,12 @@ async function main() {
   const day = now().slice(0, 10);
   const maxUploads = Number(process.env.YT_DAILY_UPLOADS || 6);
   const report = [];
+  if (C.animated) {
+    await animated(ch, day, maxUploads, report);
+    writeFileSync(join(TMP, 'report.json'), JSON.stringify({ day, films: report }, null, 2));
+    log(`this run: ${report.length} episode(s)`);
+    return;
+  }
   const why = await produce(FILMS, ch, day, maxUploads, report);
   // Workers AI's free allocation is used up: the rest of today's films get their scripts and pictures from Kaggle.
   if (why === 'quota' && report.length < FILMS && kaggleReady()) {
