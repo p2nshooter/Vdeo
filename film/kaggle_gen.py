@@ -55,7 +55,7 @@ if need_script:
                 log(job['id'], f'attempt {attempt + 1}: no characters'); continue
             p['scenes'] = p['scenes'][:n]
             words = [len(str(s.get('narration', '')).split()) for s in p['scenes']]
-            if sum(words) / len(words) < 32 and attempt < 3:
+            if sum(words) / len(words) < 28 and attempt < 1:
                 best = best or p; log(job['id'], f'attempt {attempt + 1}: narration short'); continue
             best = p; break
         if not best: log(job['id'], 'no script'); continue
@@ -98,7 +98,9 @@ NEG = 'text, letters, words, watermark, signature, logo, blurry, deformed, extra
 pipes = []
 for g in range(min(NG, 2)):
     pipe = StableDiffusionXLPipeline.from_pretrained('stabilityai/stable-diffusion-xl-base-1.0', torch_dtype=torch.float16, variant='fp16', use_safetensors=True).to(f'cuda:{g}')
-    pipe.enable_vae_slicing(); pipe.set_progress_bar_config(disable=True)
+    try: pipe.vae.enable_slicing()
+    except Exception: pass
+    pipe.set_progress_bar_config(disable=True)
     pipes.append(pipe)
 done = [0]
 def worker(g):
