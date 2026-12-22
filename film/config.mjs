@@ -9,6 +9,15 @@ const THEMES = [
   "a lighthouse keeper's cat who helps ships find home", 'a boy who learns the names of the planets on a dream trip', 'a koala who learns to share his favourite tree',
 ];
 export default {
+  // Animated cartoon episodes (owner, 22 Dec 2026). Original recurring characters for this channel.
+  animated: true, shots: 18, episodesPerDay: 1,
+  cast: [
+    { key: 'Bobo', look: 'Bobo, a chubby little green turtle with a bright orange scarf and big shiny eyes' },
+    { key: 'Mika', look: 'Mika, a small lilac bunny girl with long floppy ears, a pink dress and a little star backpack' },
+  ],
+  voices: { Mika: { model: 'en/en_US/amy/medium/en_US-amy-medium', pitch: 1.12 }, Bobo: { model: 'en/en_US/ryan/medium/en_US-ryan-medium', pace: 1.05 }, narrator: { model: 'en/en_US/lessac/medium/en_US-lessac-medium', pace: 1.05 } },
+  animStyle: 'colourful 2D cartoon, soft rounded shapes, clean outlines, cel shading, bright pastel colours, TV cartoon look, original characters, 16:9 wide shot',
+  animBrief: (src) => `A gentle animated episode for children aged 3 to 8 starring Bobo and Mika about ${src.topic}. Bobo and Mika talk to each other; a narrator opens and closes the episode. End with the kind lesson said in one sentence.`,
   key: 'vdeo', prefix: 'VD', bucket: 'vdeo-work', site: 'https://v-deo.my.id', label: 'v-deo.my.id',
   cartoon: true, scenes: 16, pace: 1.1, voice: 'voices/en_US-ryan-high.onnx',
   category: '1', madeForKids: true, lang: 'en', tags: ['kids story', 'cartoon for kids', 'learning for kids', 'vdeo'],
