@@ -101,3 +101,24 @@ export async function playlist(title, description) {
   return j.id;
 }
 export const addToPlaylist = (pl, video) => api('/playlistItems?part=snippet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ snippet: { playlistId: pl, resourceId: { kind: 'youtube#video', videoId: video } } }) });
+
+// Every video on this channel (uploads playlist), newest first, with its privacy and processing state.
+export async function allUploads(max = 200) {
+  const c = await api('/channels?part=contentDetails&mine=true');
+  const pl = c.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+  if (!pl) return [];
+  const ids = [];
+  let page = '';
+  while (ids.length < max) {
+    const j = await api(`/playlistItems?part=contentDetails&maxResults=50&playlistId=${encodeURIComponent(pl)}${page ? `&pageToken=${page}` : ''}`);
+    ids.push(...(j.items || []).map((i) => i.contentDetails.videoId));
+    if (!j.nextPageToken) break;
+    page = j.nextPageToken;
+  }
+  const out = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const j = await api(`/videos?part=status,snippet&id=${ids.slice(i, i + 50).join(',')}`);
+    for (const v of j.items || []) out.push({ id: v.id, title: v.snippet.title, privacy: v.status.privacyStatus, upload: v.status.uploadStatus, reason: v.status.rejectionReason || v.status.failureReason || null, madeForKids: v.status.madeForKids });
+  }
+  return out;
+}

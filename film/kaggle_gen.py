@@ -59,6 +59,19 @@ if need_script:
                 best = best or p; log(job['id'], f'attempt {attempt + 1}: narration short'); continue
             best = p; break
         if not best: log(job['id'], 'no script'); continue
+        # the film's length comes from the narration: a scene with a short narration is written out again, longer
+        for i, sc in enumerate(best['scenes']):
+            nar = str(sc.get('narration', ''))
+            if len(nar.split()) >= 38: continue
+            prev = str(best['scenes'][i - 1].get('narration', '')) if i else ''
+            ask = (f"Story so far: {prev}\nRewrite this scene narration as 4 or 5 full spoken sentences, 50 to 70 words, same events, same names, same gentle tone, nothing new added. Return only the narration text.\nScene: {nar}")
+            prompt = tok.apply_chat_template([{'role': 'system', 'content': job['system']}, {'role': 'user', 'content': ask}], add_generation_prompt=True, tokenize=False)
+            enc = tok(prompt, return_tensors='pt').to(llm.device)
+            with torch.no_grad():
+                o = llm.generate(**enc, max_new_tokens=220, do_sample=True, temperature=0.6, top_p=0.9, pad_token_id=tok.eos_token_id)
+            t = tok.decode(o[0][enc['input_ids'].shape[1]:], skip_special_tokens=True).strip().strip('"')
+            if 38 <= len(t.split()) <= 110 and '{' not in t: sc['narration'] = t
+        log(job['id'], 'narration words per scene:', round(sum(len(str(x.get('narration', '')).split()) for x in best['scenes']) / len(best['scenes'])))
         if job['cartoon']:
             nc = min(2, len(best['characters']))
             best['characters'] = best['characters'][:nc]
