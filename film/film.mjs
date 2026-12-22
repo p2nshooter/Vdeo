@@ -71,7 +71,12 @@ async function plan(id, n) {
   const src = await C.source(n, { r2GetJSON: (k) => r2GetJSON(B, k) });
   if (!src) { log('no new source material left for a film'); return null; }
   if (!(await budget(600))) return null;
-  let user = C.cartoon ? `${C.brief(src, SCENES)}
+  const classic = `${C.brief(src, SCENES)}
+Return JSON: {"title": "max 60 chars", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
+"style": "one consistent visual style for every scene (medium, palette, lighting)",
+"scenes": [${SCENES} items: {"narration": "3-4 spoken sentences, 40-60 words, flowing from the previous scene", "visual": "what the picture shows: subject, setting, composition, mood; no text, no logos"}]}`;
+  let cartoon = Boolean(C.cartoon);
+  let user = cartoon ? `${C.brief(src, SCENES)}
 This is an animated cartoon: the characters are drawn separately and move over painted backgrounds.
 Return JSON: {"title": "max 60 chars", "logline": "one sentence", "description": "3-4 sentences for YouTube", "tags": ["8-12 short tags"],
 "style": "one consistent background painting style",
@@ -81,30 +86,31 @@ Return JSON: {"title": "max 60 chars", "logline": "one sentence", "description":
 "style": "one consistent visual style for every scene (medium, palette, lighting)",
 "scenes": [${SCENES} items: {"narration": "3-4 spoken sentences, 40-60 words, flowing from the previous scene", "visual": "what the picture shows: subject, setting, composition, mood; no text, no logos"}]}`;
   let out = null;
-  for (let a = 0; a < 3 && !out; a += 1) {
-    const raw = await aiText(TEXT, [{ role: 'system', content: C.system }, { role: 'user', content: user }], { max_tokens: 3500, temperature: a ? 0.6 : 0.8, response_format: { type: 'json_schema', json_schema: C.cartoon ? CARTOON_SCHEMA : SCHEMA } });
+  for (let a = 0; a < 4 && !out; a += 1) {
+    if (cartoon && a === 3) { log('cartoon script failed 3 times: this film is made as a narrated picture film'); cartoon = false; user = classic; }
+    const raw = await aiText(TEXT, [{ role: 'system', content: C.system }, { role: 'user', content: user }], { max_tokens: 3500, temperature: a ? 0.6 : 0.8, response_format: { type: 'json_schema', json_schema: cartoon ? CARTOON_SCHEMA : SCHEMA } });
     try { out = parseJSON(raw); } catch (e) { log(`plan attempt ${a + 1}: ${e.message}`); }
     if (out && (!out.title || !Array.isArray(out.scenes) || out.scenes.length < 6)) { log(`plan attempt ${a + 1}: incomplete`); out = null; }
-    if (out && C.cartoon && (!Array.isArray(out.characters) || !out.characters.length)) { log(`plan attempt ${a + 1}: no characters`); out = null; }
+    if (out && cartoon && (!Array.isArray(out.characters) || !out.characters.length)) { log(`plan attempt ${a + 1}: no characters`); out = null; }
     if (out) {
       const words = out.scenes.slice(0, SCENES).map((s) => String(s.narration || '').split(/\s+/).filter(Boolean).length);
       const avg = words.reduce((x, y) => x + y, 0) / words.length;
-      if (avg < 32 && a < 2) { log(`plan attempt ${a + 1}: narration too short (${avg.toFixed(0)} words a scene), asking again`); out = null; user += '\nIMPORTANT: every scene narration MUST be 40 to 60 words (3 or 4 full sentences). Short narration is rejected.'; }
+      if (avg < 32 && a % 3 < 2) { log(`plan attempt ${a + 1}: narration too short (${avg.toFixed(0)} words a scene), asking again`); out = null; user += '\nIMPORTANT: every scene narration MUST be 40 to 60 words (3 or 4 full sentences). Short narration is rejected.'; }
     }
   }
   if (!out) throw new Error('plan: no valid script after 3 attempts');
-  const nc = C.cartoon ? Math.min(2, out.characters.length) : 0;
-  if (C.cartoon) out.characters = out.characters.slice(0, nc).map((c) => ({ name: String(c.name).trim(), look: String(c.look).trim() }));
+  const nc = cartoon ? Math.min(2, out.characters.length) : 0;
+  if (cartoon) out.characters = out.characters.slice(0, nc).map((c) => ({ name: String(c.name).trim(), look: String(c.look).trim() }));
   out.scenes = out.scenes.slice(0, SCENES).map((s, i) => {
     const sc = { i, narration: String(s.narration).trim(), visual: String(s.visual).trim() };
-    if (C.cartoon) {
+    if (cartoon) {
       const cast = [...new Set((Array.isArray(s.cast) ? s.cast : [0]).map(Number).filter((k) => k >= 0 && k < nc))];
       sc.cast = cast.length ? cast : [0];
       sc.action = ACTIONS.includes(s.action) ? s.action : ACTIONS[i % ACTIONS.length];
     }
     return sc;
   });
-  const doc = { id, source: src.ref, topic: src.topic, extra: src.extra || null, created: now(), ...out };
+  const doc = { id, cartoon, source: src.ref, topic: src.topic, extra: src.extra || null, created: now(), ...out };
   await r2PutJSON(B, `films/${id}/plan.json`, doc);
   return doc;
 }
@@ -140,7 +146,7 @@ async function scene(id, p, s) {
   }
   if (!have.img) {
     if (!(await budget(200))) return false;
-    const prompt = C.cartoon ? `${s.visual}. Empty background with no characters, no people and no animals. ${p.style}. ${C.imageRules}` : `${s.visual}. ${p.style}. ${C.imageRules}`;
+    const prompt = p.cartoon ? `${s.visual}. Empty background with no characters, no people and no animals. ${p.style}. ${C.imageRules}` : `${s.visual}. ${p.style}. ${C.imageRules}`;
     const png = await aiImage(IMAGE, prompt, 1344, 768, seedOf(`${id}:${s.i}`));
     writeFileSync(img, png, { flag: 'wx' });
     await r2Put(B, `films/${id}/s${s.i}.png`, png, 'image/png');
@@ -177,8 +183,9 @@ function assemble(id, p) {
     const d = dur(mp3) + 1.2;
     const frames = Math.ceil(d * FPS);
     const zoom = s.i % 2 ? `zoompan=z='1.12-0.0009*on':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${FPS}` : `zoompan=z='1.0+0.0009*on':x='(iw-iw/zoom)*on/${frames}':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${FPS}`;
-    if (C.cartoon) cartoonShot(id, p, s, img, mp3, out, d, zoom);
-    else sh('ffmpeg', ['-y', '-loop', '1', '-i', img, '-i', mp3, '-filter_complex',
+    let drawn = false;
+    if (p.cartoon) { try { cartoonShot(id, p, s, img, mp3, out, d, zoom); drawn = true; } catch (e) { log(`scene ${s.i + 1}: cartoon shot failed, plain shot instead`); } }
+    if (!drawn) sh('ffmpeg', ['-y', '-loop', '1', '-i', img, '-i', mp3, '-filter_complex',
       `[0:v]scale=3840:-2:flags=lanczos,${zoom},fade=t=in:st=0:d=0.6,fade=t=out:st=${(d - 0.6).toFixed(2)}:d=0.6,format=yuv420p[v];[1:a]adelay=400|400,apad=pad_dur=1.2,afade=t=out:st=${(d - 0.5).toFixed(2)}:d=0.5[a]`,
       '-map', '[v]', '-map', '[a]', '-t', d.toFixed(2), '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2', out]);
     subs.push(`Dialogue: 0,${ts(t + 0.4)},${ts(t + d - 0.6)},Default,${assText(s.narration)}`);
@@ -302,7 +309,11 @@ async function main() {
     if (!state.open) { state.open = id; await r2PutJSON(B, 'state.json', state); }
     log(`film ${id}: ${p.title} (${p.scenes.length} scenes)`);
     let done = true;
-    if (C.cartoon && !(await sprites(id, p))) { log('AI allocation reached before the characters were drawn: continuing next run'); break; }
+    if (p.cartoon) {
+      let ok = false;
+      try { ok = await sprites(id, p); } catch (e) { if (/daily free allocation|"code":4006/.test(e.message)) throw e; log(`characters failed (${e.message.slice(0, 120)}): this film is made as a narrated picture film`); p.cartoon = false; ok = true; await r2PutJSON(B, `films/${id}/plan.json`, p); }
+      if (!ok) { log('AI allocation reached before the characters were drawn: continuing next run'); break; }
+    }
     for (const s of p.scenes) { if (!(await scene(id, p, s))) { done = false; break; } log(`  scene ${s.i + 1}/${p.scenes.length}`); }
     if (!done) { log('AI allocation reached: the film continues tomorrow from the last finished scene'); break; }
     const { final, thumb } = assemble(id, p);
