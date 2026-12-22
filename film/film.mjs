@@ -415,7 +415,7 @@ async function produce(limit, ch, day, maxUploads, report) {
         const vid = await yt.upload(final, { title: p.title, description: desc, tags: [...(p.tags || []), ...C.tags], privacy: PRIVACY, lang: C.lang || 'en', categoryId: C.category, madeForKids: C.madeForKids });
         counter.n += 1;
         await r2PutJSON(B, `uploads/${day}.json`, counter);
-        const thumbOk = await yt.setThumbnail(vid, readFileSync(thumb)).catch(() => false);
+        const thumbOk = await yt.setThumbnail(vid, readFileSync(thumb)).catch((e) => { log(e.message); return false; });
         if (C.playlist) { try { const pl = await yt.playlist(C.playlist.title, C.playlist.description); await yt.addToPlaylist(pl, vid); } catch (e) { log(`playlist: ${e.message}`); } }
         const st = await yt.status(vid);
         log(`youtube: ${vid} privacy=${st?.privacy} upload=${st?.upload} thumbnail=${thumbOk}`);

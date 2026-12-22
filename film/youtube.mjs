@@ -90,7 +90,9 @@ export async function setPrivacy(id, privacy, madeForKids) {
 
 export async function setThumbnail(id, jpg) {
   const r = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(id)}`, { method: 'POST', headers: { authorization: `Bearer ${await accessToken()}`, 'content-type': 'image/jpeg' }, body: jpg });
-  return r.ok;
+  if (r.ok) return true;
+  const j = await r.json().catch(() => ({}));
+  throw new Error(`thumbnail ${r.status} ${j.error?.errors?.[0]?.reason || ''} ${j.error?.message || ''}`.trim());
 }
 
 export async function playlist(title, description) {
@@ -121,4 +123,14 @@ export async function allUploads(max = 200) {
     for (const v of j.items || []) out.push({ id: v.id, title: v.snippet.title, privacy: v.status.privacyStatus, upload: v.status.uploadStatus, reason: v.status.rejectionReason || v.status.failureReason || null, madeForKids: v.status.madeForKids });
   }
   return out;
+}
+
+// Rewrites a video's description and tags (videos.update part=snippet), keeping its title, category and language.
+export async function setSnippet(id, { description, tags }) {
+  const j = await api(`/videos?part=snippet&id=${encodeURIComponent(id)}`);
+  const sn = j.items?.[0]?.snippet;
+  if (!sn) return null;
+  const body = { id, snippet: { title: sn.title, categoryId: sn.categoryId, description, tags, defaultLanguage: sn.defaultLanguage || 'en', defaultAudioLanguage: sn.defaultAudioLanguage || 'en' } };
+  const u = await api('/videos?part=snippet', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return u.snippet?.title || null;
 }
