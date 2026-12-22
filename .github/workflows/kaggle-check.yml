@@ -1,0 +1,93 @@
+name: Kaggle and render keys check (names only)
+on:
+  push:
+    branches: [claude/kaggle-cek]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
+      KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}
+      KAGGLE_CONFIG: ${{ secrets.KAGGLE_CONFIG }}
+      KAGGLE_CREDENTIALS: ${{ secrets.KAGGLE_CREDENTIALS }}
+      KAGGLE_API_TOKEN_1: ${{ secrets.KAGGLE_API_TOKEN_1 }}
+      KAGGLE_API_TOKEN1: ${{ secrets.KAGGLE_API_TOKEN1 }}
+      KAGGLE_USERNAME_1: ${{ secrets.KAGGLE_USERNAME_1 }}
+      KAGGLE_KEY_1: ${{ secrets.KAGGLE_KEY_1 }}
+      KAGGLE_USERNAME1: ${{ secrets.KAGGLE_USERNAME1 }}
+      KAGGLE_KEY1: ${{ secrets.KAGGLE_KEY1 }}
+      KAGGLE_JSON_1: ${{ secrets.KAGGLE_JSON_1 }}
+      KAGGLE_API_TOKEN_2: ${{ secrets.KAGGLE_API_TOKEN_2 }}
+      KAGGLE_API_TOKEN2: ${{ secrets.KAGGLE_API_TOKEN2 }}
+      KAGGLE_USERNAME_2: ${{ secrets.KAGGLE_USERNAME_2 }}
+      KAGGLE_KEY_2: ${{ secrets.KAGGLE_KEY_2 }}
+      KAGGLE_USERNAME2: ${{ secrets.KAGGLE_USERNAME2 }}
+      KAGGLE_KEY2: ${{ secrets.KAGGLE_KEY2 }}
+      KAGGLE_JSON_2: ${{ secrets.KAGGLE_JSON_2 }}
+      KAGGLE_API_TOKEN_3: ${{ secrets.KAGGLE_API_TOKEN_3 }}
+      KAGGLE_API_TOKEN3: ${{ secrets.KAGGLE_API_TOKEN3 }}
+      KAGGLE_USERNAME_3: ${{ secrets.KAGGLE_USERNAME_3 }}
+      KAGGLE_KEY_3: ${{ secrets.KAGGLE_KEY_3 }}
+      KAGGLE_USERNAME3: ${{ secrets.KAGGLE_USERNAME3 }}
+      KAGGLE_KEY3: ${{ secrets.KAGGLE_KEY3 }}
+      KAGGLE_JSON_3: ${{ secrets.KAGGLE_JSON_3 }}
+      COLAB_TOKEN: ${{ secrets.COLAB_TOKEN }}
+      COLAB_API_KEY: ${{ secrets.COLAB_API_KEY }}
+      GOOGLE_COLAB: ${{ secrets.GOOGLE_COLAB }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HUGGINGFACE_TOKEN: ${{ secrets.HUGGINGFACE_TOKEN }}
+      HUGGING_FACE_TOKEN: ${{ secrets.HUGGING_FACE_TOKEN }}
+      REPLICATE_API_TOKEN: ${{ secrets.REPLICATE_API_TOKEN }}
+      FAL_KEY: ${{ secrets.FAL_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY }}
+      CLOUDFLARE_ACCOUNT_ID_2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID_2 }}
+      CLOUDFLARE_API_KEY_2: ${{ secrets.CLOUDFLARE_API_KEY_2 }}
+      CF_LAMA_ACCOUNT_ID: ${{ secrets.CF_LAMA_ACCOUNT_ID }}
+    steps:
+      - name: Which keys are present (names only, never a value)
+        run: |
+          for n in KAGGLE_API_TOKEN KAGGLE_USERNAME KAGGLE_KEY KAGGLE_JSON KAGGLE_TOKEN KAGGLE_CONFIG KAGGLE_CREDENTIALS KAGGLE_API_TOKEN_1 KAGGLE_API_TOKEN1 KAGGLE_USERNAME_1 KAGGLE_KEY_1 KAGGLE_USERNAME1 KAGGLE_KEY1 KAGGLE_JSON_1 KAGGLE_API_TOKEN_2 KAGGLE_API_TOKEN2 KAGGLE_USERNAME_2 KAGGLE_KEY_2 KAGGLE_USERNAME2 KAGGLE_KEY2 KAGGLE_JSON_2 KAGGLE_API_TOKEN_3 KAGGLE_API_TOKEN3 KAGGLE_USERNAME_3 KAGGLE_KEY_3 KAGGLE_USERNAME3 KAGGLE_KEY3 KAGGLE_JSON_3 COLAB_TOKEN COLAB_API_KEY GOOGLE_COLAB HF_TOKEN HUGGINGFACE_TOKEN HUGGING_FACE_TOKEN REPLICATE_API_TOKEN FAL_KEY GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY NVIDIA_API_KEY TOGETHER_API_KEY CLOUDFLARE_ACCOUNT_ID_2 CLOUDFLARE_API_KEY_2 CF_LAMA_ACCOUNT_ID; do if [ -n "${!n}" ]; then echo "present: $n"; fi; done
+      - name: Kaggle sign-in test for each Kaggle key (read only)
+        run: |
+          python3 -m pip install -q kaggle
+          python3 - <<'PY'
+          import os, json, subprocess, re
+          def kind(v):
+              v=v.strip()
+              if v.startswith('{'): return 'json'
+              if re.match(r'^KGAT_', v): return 'kgat'
+              if ':' in v: return 'user:key'
+              if re.fullmatch(r'[0-9a-f]{32}', v): return 'legacy-key-only'
+              return 'other'
+          tok=[n for n in os.environ if n.startswith('KAGGLE') and os.environ[n].strip()]
+          for n in sorted(tok):
+              v=os.environ[n].strip(); k=kind(v)
+              print(f'{n}: format {k}')
+          def test(label, env):
+              e={k:v for k,v in os.environ.items() if not k.startswith('KAGGLE')}; e.update(env)
+              r=subprocess.run(['kaggle','kernels','list','--mine','--page-size','3'],env=e,capture_output=True,text=True)
+              ok=r.returncode==0
+              print(f'{label}: sign-in {"works" if ok else "failed: "+(r.stderr or r.stdout).strip().splitlines()[-1][:140]}')
+          seen=set()
+          for n in sorted(tok):
+              v=os.environ[n].strip(); k=kind(v)
+              if k=='json':
+                  try: j=json.loads(v); test(n+' (as kaggle.json)', {'KAGGLE_USERNAME':j['username'],'KAGGLE_KEY':j['key']})
+                  except Exception as ex: print(n, 'json unreadable')
+              elif k=='kgat': test(n, {'KAGGLE_API_TOKEN':v})
+              elif k=='user:key': u,key=v.split(':',1); test(n+' (as user:key)', {'KAGGLE_USERNAME':u.strip(),'KAGGLE_KEY':key.strip()})
+              elif 'KEY' in n and k=='legacy-key-only':
+                  un=os.environ.get(n.replace('KEY','USERNAME'),'').strip()
+                  if un: test(n+' with '+n.replace('KEY','USERNAME'), {'KAGGLE_USERNAME':un,'KAGGLE_KEY':v})
+              elif k=='other': test(n+' (as API token)', {'KAGGLE_API_TOKEN':v})
+          PY
