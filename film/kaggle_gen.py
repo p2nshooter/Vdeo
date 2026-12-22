@@ -37,15 +37,17 @@ if need_script:
     name = 'Qwen/Qwen2.5-7B-Instruct' if NG >= 2 or torch.cuda.get_device_properties(0).total_memory > 20e9 else 'Qwen/Qwen2.5-1.5B-Instruct'
     log('script model', name)
     tok = AutoTokenizer.from_pretrained(name)
-    llm = AutoModelForCausalLM.from_pretrained(name, torch_dtype=torch.float16, device_map='auto')
+    llm = AutoModelForCausalLM.from_pretrained(name, dtype=torch.float16, device_map='auto')
     for job in need_script:
         n, best = job['scenes'], None
         for attempt in range(4):
             user = job['user'] + ('' if attempt == 0 else f'\nIMPORTANT: return valid JSON only, with exactly {n} scenes, and every narration 40 to 60 words (3 or 4 full sentences).')
             msgs = [{'role': 'system', 'content': job['system']}, {'role': 'user', 'content': user}]
-            ids = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors='pt').to(llm.device)
+            prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
+            enc = tok(prompt, return_tensors='pt').to(llm.device)
+            ids = enc['input_ids']
             with torch.no_grad():
-                out = llm.generate(ids, max_new_tokens=5000, do_sample=True, temperature=0.8 if attempt == 0 else 0.6, top_p=0.9, pad_token_id=tok.eos_token_id)
+                out = llm.generate(**enc, max_new_tokens=5000, do_sample=True, temperature=0.8 if attempt == 0 else 0.6, top_p=0.9, pad_token_id=tok.eos_token_id)
             p = parse(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=True))
             if not p or not p.get('title') or not isinstance(p.get('scenes'), list) or len(p['scenes']) < 6:
                 log(job['id'], f'attempt {attempt + 1}: incomplete'); continue
