@@ -354,12 +354,11 @@ Return JSON only: {"title": "max 60 chars", "logline": "one sentence", "descript
       cutOut(raw, cut);
       await r2Put(B, `films/${j.id}/char${k}.png`, readFileSync(cut), 'image/png');
     }
-    if (!complete) { log(`kaggle: some pictures for ${j.id} did not come back; the rest waits for the next run`); continue; }
+    if (!complete) log(`kaggle: some pictures for ${j.id} did not come back; the next Kaggle session paints only those`);
     const st = (await r2GetJSON(B, 'state.json')) || { n: 0, open: null, ready: [] };
     st.ready = st.ready || [];
-    if (st.open !== j.id && !st.ready.includes(j.id)) { st.ready.push(j.id); await r2PutJSON(B, 'state.json', st); }
-    made += 1;
-    log(`kaggle: ${j.id} ready: ${p.title}`);
+    if (st.open !== j.id && !st.ready.includes(j.id)) { if (complete) st.ready.unshift(j.id); else st.ready.push(j.id); await r2PutJSON(B, 'state.json', st); }
+    if (complete) { made += 1; log(`kaggle: ${j.id} ready: ${p.title}`); }
   }
   return made;
 }
@@ -370,6 +369,7 @@ const jobLog = (day, id, doc) => r2PutJSON(B, `log/${day}/${id}.json`, { id, ...
 // 'done', 'quota' (free Workers AI allocation used up), 'uploads' (YouTube daily limit), 'youtube' (no channel), 'nosource'.
 async function produce(limit, ch, day, maxUploads, report) {
   const start = report.length;
+  const skipped = new Set();
   try {
     while (report.length - start < limit) {
       const state = (await r2GetJSON(B, 'state.json')) || { n: 0, open: null, ready: [] };
@@ -385,9 +385,14 @@ async function produce(limit, ch, day, maxUploads, report) {
       if (p.cartoon) {
         let ok = false;
         try { ok = await sprites(id, p); } catch (e) { if (QUOTA.test(e.message)) throw e; log(`characters failed (${e.message.slice(0, 120)}): this film is made as a narrated picture film`); p.cartoon = false; ok = true; await r2PutJSON(B, `films/${id}/plan.json`, p); }
-        if (!ok) { log('AI allocation reached before the characters were drawn'); return 'quota'; }
+        if (!ok) done = false;
       }
-      for (const s of p.scenes) { if (!(await scene(id, p, s))) { done = false; break; } log(`  scene ${s.i + 1}/${p.scenes.length}`); }
+      if (done) for (const s of p.scenes) { if (!(await scene(id, p, s))) { done = false; break; } log(`  scene ${s.i + 1}/${p.scenes.length}`); }
+      if (!done && cfOff && !skipped.has(id)) {
+        // a film still missing pictures waits at the back of the queue; finished films go first
+        skipped.add(id); state.open = null; state.ready.push(id); await r2PutJSON(B, 'state.json', state);
+        log(`film ${id} is still missing pictures: it waits for the next Kaggle session`); continue;
+      }
       if (!done) { log('AI allocation reached: the film continues from the last finished scene'); return 'quota'; }
       const { final, thumb } = assemble(id, p);
       const q = check(final, p.scenes.length);
