@@ -1,0 +1,23 @@
+name: Cek kuota Kaggle
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/kuota-kaggle]
+    paths: ['.github/workflows/kuota-kaggle.yml']
+permissions:
+  contents: read
+jobs:
+  kuota:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q 'kaggle>=2.2.5'
+      - env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          T=$(printf %s "$KAGGLE_API_TOKEN" | grep -oE 'KGAT_[A-Za-z0-9_-]+' | head -1)
+          [ -n "$T" ] || { echo "token tidak ada"; exit 0; }
+          echo "KUOTA $(KAGGLE_API_TOKEN="$T" kaggle quota --format json 2>&1 | tr -d '\n ' | sed 's/KGAT_[A-Za-z0-9_-]*/KGAT_***/g')"
