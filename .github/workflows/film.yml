@@ -4,9 +4,12 @@ name: Film engine
 # No database: R2 bucket vdeo-work holds only checkpoints and a small job log. A stopped film continues the next run.
 on:
   schedule:
+    - cron: "25 3 * * *"
+    - cron: "25 6 * * *"
     - cron: "25 8 * * *"
     - cron: "41 13 * * *"
-    - cron: "53 19 * * *"
+    - cron: "25 17 * * *"
+    - cron: "53 21 * * *"
   workflow_dispatch:
     inputs:
       films:
