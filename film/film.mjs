@@ -502,8 +502,40 @@ async function animated(ch, day, maxUploads, report) {
 // moving clips (long_gen.py). The runner makes one continuous narration (Piper, beats joined with short natural
 // pauses), gives every picture a slow, smooth camera move timed to its narration, blends each moving clip into its
 // picture, adds subtitles, a quiet music bed and the title and end cards, then uploads. One long film a channel a day.
+// Motion calculator: turns the motion director's plan for a beat (move, focus point, speed) into one smooth camera
+// path. Every move eases in and out (smoothstep), stays small (at most about 12% zoom or 10% of the width of travel
+// over the whole beat) so nothing judders at 25 frames a second, works on a 3840-wide copy of the picture so the
+// path moves in sub-pixel steps on screen, and is centred on the subject. A beat that ends in a moving clip finishes
+// on the full picture, which is the clip's first frame, so the picture turns into the clip without a jump.
+function camera(cam, frames, endsFull, prevMove) {
+  const N = Math.max(2, frames - 1);
+  const e = `(3*pow(on/${N},2)-2*pow(on/${N},3))`;        // eased 0 → 1
+  let { move = 'drift', focus = [0.5, 0.5], speed = 'slow' } = cam || {};
+  const opposite = { pan_left: 'pan_right', pan_right: 'pan_left', tilt_up: 'tilt_down', tilt_down: 'tilt_up' };
+  if (opposite[move] && opposite[move] === prevMove) move = 'drift';   // never swing straight back
+  if (endsFull) move = 'pull_out';
+  const k = speed === 'medium' ? 1 : 0.7;
+  const dz = (0.12 * k).toFixed(3), tr = (0.10 * k).toFixed(3);
+  const [fx, fy] = focus.map((v) => Math.min(0.85, Math.max(0.15, Number(v) || 0.5)));
+  // x/y keep the focus point at the same place on screen while zooming, clamped to the picture
+  const cx = (z) => `max(0,min(iw-iw/(${z}),${fx}*iw-(iw/(${z}))/2))`;
+  const cy = (z) => `max(0,min(ih-ih/(${z}),${fy}*ih-(ih/(${z}))/2))`;
+  let z, x, y;
+  switch (move) {
+    case 'push_in': z = `1.02+${dz}*${e}`; x = cx('zoom'); y = cy('zoom'); break;
+    case 'pull_out': z = endsFull ? `1+${dz}*(1-${e})` : `1.02+${dz}*(1-${e})`; x = endsFull ? `(iw-iw/zoom)*${fx}*(1-${e})` : cx('zoom'); y = endsFull ? `(ih-ih/zoom)*${fy}*(1-${e})` : cy('zoom'); break;
+    case 'pan_left': z = '1.14'; x = `(iw-iw/zoom)*(0.5+${tr}*4*(0.5-${e}))`; y = cy('zoom'); break;
+    case 'pan_right': z = '1.14'; x = `(iw-iw/zoom)*(0.5-${tr}*4*(0.5-${e}))`; y = cy('zoom'); break;
+    case 'tilt_up': z = '1.14'; x = cx('zoom'); y = `(ih-ih/zoom)*(0.5+${tr}*4*(0.5-${e}))`; break;
+    case 'tilt_down': z = '1.14'; x = cx('zoom'); y = `(ih-ih/zoom)*(0.5-${tr}*4*(0.5-${e}))`; break;
+    case 'hold': z = `1.04+0.015*${e}`; x = cx('zoom'); y = cy('zoom'); break;
+    default: z = `1.06+0.03*${e}`; x = `(iw-iw/zoom)*(0.46+0.08*${e})`; y = cy('zoom');
+  }
+  return { expr: `z='${z}':x='${x}':y='${y}'`, move };
+}
+
 async function longFilm(ch, day, maxUploads, report) {
-  const perDay = Number(process.env.EPISODES_PER_DAY || C.episodesPerDay || 1);
+  const perDay = Number(process.env.EPISODES_PER_DAY || C.episodesPerDay || 2);
   const done = (await r2GetJSON(B, `anim/${day}.json`)) || { n: 0 };
   if (done.n >= perDay) { log(`long film: ${done.n}/${perDay} already made today`); return; }
   if (!kaggleReady()) { log('long film: KAGGLE_API_TOKEN is not set in this repository; nothing is made'); return; }
@@ -516,7 +548,11 @@ async function longFilm(ch, day, maxUploads, report) {
   const id = `${C.prefix}-${day.replace(/-/g, '')}-${sha(`${Date.now()}${Math.random()}`).slice(0, 6).toUpperCase()}`;
   const minutes = Number(process.env.MINUTES || C.minutes || 10);
   const chapters = Math.max(3, Math.round(minutes)), beats = 5;
-  const job = { id, brief: C.longBrief ? C.longBrief(src) : C.animBrief(src), theme, system: C.system, cast: C.cast || [], style: C.animStyle, minutes, chapters, beats, clips: Number(process.env.CLIPS || C.clips || 6) };
+  // a series: one story of about an hour told in parts of about 10 minutes, one part a film (owner, 24 Dec 2026)
+  let series = C.seriesParts ? await r2GetJSON(B, 'series.json') : null;
+  if (series && series.part >= (series.parts || []).length) series = null;
+  const job = { id, brief: C.longBrief ? C.longBrief(src) : C.animBrief(src), theme: series?.theme || theme, system: C.system, cast: C.cast || [], style: C.animStyle, minutes, chapters, beats,
+    clips: Number(process.env.CLIPS || C.clips || 12), series, series_parts: C.seriesParts || 0, gpu_minutes: Number(process.env.GPU_MINUTES || 170) };
   log(`long film: ${id}, theme "${theme}", about ${minutes} minutes (${chapters} chapters x ${beats} beats) goes to a Kaggle GPU session`);
   const outDir = await kaggleRun(C.key, [job], TMP, log, 'long_gen.py');
   const d = join(outDir, id);
@@ -527,24 +563,30 @@ async function longFilm(ch, day, maxUploads, report) {
   const W = 1920, H = 1080, FPS = 25, K = C.colors, GAP = 0.45;
   const parts = [], cues = [];
   let t = 4; // after the title card
+  let prevMove = 'none';
   for (const b of beatsOk) {
     const wav = join(TMP, `${id}-n${b.i}.wav`), aud = join(TMP, `${id}-n${b.i}.m4a`), seg = join(TMP, `${id}-s${b.i}.mp4`);
     execFileSync('python3', ['-m', 'piper', '--model', VOICE, '--output_file', wav, '--length_scale', String(C.pace || 1.05), '--sentence_silence', '0.3'], { input: b.narration, stdio: ['pipe', 'ignore', 'inherit'] });
     const D = dur(wav) + GAP;
     sh('ffmpeg', ['-y', '-v', 'error', '-i', wav, '-af', `highpass=f=70,acompressor=threshold=-18dB:ratio=3,loudnorm=I=-16:TP=-1.5,apad=whole_dur=${D.toFixed(3)}`, '-ar', '44100', '-ac', '2', '-c:a', 'aac', '-b:a', '160k', aud]);
-    const frames = Math.ceil(D * FPS);
-    // slow, smooth camera move: the picture is enlarged first so the move has no stepping
-    const z = b.i % 3 === 0 ? `z='1+0.10*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2'` : b.i % 3 === 1 ? `z='1.10-0.10*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2'` : `z='1.08':x='(iw-iw/zoom)*on/${frames}':y='(ih-ih/zoom)/2'`;
-    const kb = `[0:v]scale=2880:-2:flags=bicubic,zoompan=${z}:d=${frames}:s=${W}x${H}:fps=${FPS},format=yuv420p`;
     let clip = null;
     try { readFileSync(join(d, `c${b.i}.mp4`)); clip = join(d, `c${b.i}.mp4`); } catch { /* picture only */ }
-    if (clip && D > 3.5) {
-      const cd = Math.min(dur(clip), 2.2);
+    const cd = clip ? Math.min(dur(clip), 3.9) : 0;
+    const useClip = clip && D > cd + 2.5;
+    const still = useClip ? D - cd : D;
+    const frames = Math.ceil(still * FPS);
+    const cm = camera(b.cam, frames, useClip, prevMove); prevMove = cm.move;
+    const kb = `[0:v]scale=3840:-2:flags=lanczos,zoompan=${cm.expr}:d=${frames}:s=${W}x${H}:fps=${FPS},setsar=1,format=yuv420p`;
+    if (useClip) {
+      // the camera ends on the full picture, which is the clip's first frame: the picture starts to move with no jump.
+      // The clip keeps its own 25 frames a second (no frame blending, which made motion look smeared).
       sh('ffmpeg', ['-y', '-v', 'error', '-i', join(d, `b${b.i}.png`), '-i', clip, '-i', aud, '-filter_complex',
-        `${kb}[k];[1:v]trim=duration=${cd},setpts=PTS-STARTPTS,minterpolate=fps=${FPS}:mi_mode=blend,scale=${W}:${H}:flags=lanczos,format=yuv420p[c];[c][k]xfade=transition=fade:duration=0.6:offset=${(cd - 0.6).toFixed(2)},trim=duration=${D.toFixed(3)}[v]`,
-        '-map', '[v]', '-map', '2:a', '-t', D.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-r', String(FPS), '-c:a', 'copy', seg]);
+        `${kb},trim=duration=${still.toFixed(3)},setpts=PTS-STARTPTS[k];[1:v]trim=duration=${cd.toFixed(3)},setpts=PTS-STARTPTS,fps=${FPS},scale=${W}:${H}:flags=lanczos,unsharp=5:5:0.6:5:5:0.0,setsar=1,format=yuv420p[c];[k][c]concat=n=2:v=1:a=0,trim=duration=${D.toFixed(3)}[v]`,
+        '-map', '[v]', '-map', '2:a', '-t', D.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-r', String(FPS), '-c:a', 'copy', seg]);
+      b.clip = true;
     } else {
-      sh('ffmpeg', ['-y', '-v', 'error', '-i', join(d, `b${b.i}.png`), '-i', aud, '-filter_complex', `${kb}[v]`, '-map', '[v]', '-map', '1:a', '-t', D.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-r', String(FPS), '-c:a', 'copy', seg]);
+      sh('ffmpeg', ['-y', '-v', 'error', '-i', join(d, `b${b.i}.png`), '-i', aud, '-filter_complex', `${kb}[v]`, '-map', '[v]', '-map', '1:a', '-t', D.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-r', String(FPS), '-c:a', 'copy', seg]);
+      b.clip = false;
     }
     const real = dur(seg);
     cues.push(`Dialogue: 0,${ts(t + 0.1)},${ts(t + real - GAP)},Default,${assText(b.narration)}`);
@@ -576,6 +618,13 @@ async function longFilm(ch, day, maxUploads, report) {
   await r2Put(B, `films/${id}/s0.png`, readFileSync(join(d, `b${beatsOk[0].i}.png`)), 'image/png');
   done.n += 1; await r2PutJSON(B, `anim/${day}.json`, done);
   state.n += 1; await r2PutJSON(B, 'state.json', state);
+  if (p.series && C.seriesParts) {
+    const sr = p.series, k = sr.part;
+    p.title = `${sr.title}, Part ${k + 1}: ${p.title}`.slice(0, 95);
+    p.description = `Part ${k + 1} of ${sr.parts.length} of "${sr.title}". ${p.description || ''}`;
+    await r2PutJSON(B, 'series.json', { ...sr, theme: job.theme, part: k + 1, recaps: [...(sr.recaps || []), String(p.recap || p.description || '').slice(0, 400)] });
+    log(`series: ${sr.title}, part ${k + 1} of ${sr.parts.length}`);
+  }
   await publishEpisode(day, id, p, src, final, thumb, q, ch, report);
 }
 

@@ -10,7 +10,7 @@ const THEMES = [
 ];
 export default {
   // Long films, about 10 minutes (owner, 23 Dec 2026): one continuous narration, smooth camera moves, a theme.
-  long: true, minutes: 10, clips: 6,
+  long: true, minutes: 10, clips: 12, seriesParts: 6,
   themes: ['friendship', 'sharing', 'courage', 'curiosity', 'patience', 'teamwork', 'kindness', 'telling the truth', 'caring for the sea', 'being brave in the dark', 'making a new friend', 'saying thank you'],
   longBrief: (src) => `A gentle narrated cartoon film for children aged 3 to 8 starring Bobo and Mika, with a story about ${src.topic}. The narrator tells the story; Bobo and Mika sometimes speak in short quotes. End with the kind lesson said in one sentence.`,
   // Animated cartoon episodes (owner, 22 Dec 2026). Original recurring characters for this channel.
