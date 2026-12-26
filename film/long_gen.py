@@ -7,7 +7,6 @@
 # Voice, the camera moves themselves, music and assembly are done on the GitHub runner.
 # Output: /kaggle/working/out/<id>/plan.json, b<i>.png (one picture per beat), c<i>.mp4 (a few short moving clips)
 import base64, json, os, re, subprocess, sys, time, gc, random, traceback
-os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')  # less memory lost to fragmentation
 from pathlib import Path
 T0 = time.time()
 def log(*a): print(f'[{int(time.time()-T0):5d}s]', *a, flush=True)
@@ -154,9 +153,8 @@ log('pictures done:', len(tasks))
 del pipes; gc.collect(); torch.cuda.empty_cache()
 
 from diffusers import LTXImageToVideoPipeline
-from diffusers.utils import export_to_video
 from PIL import Image
-CW, CH, CF = 1024, 576, 97          # about 3.9 s at 25 fps, sharper than before (was 768x448, 2 s)
+CW, CH, CF = 960, 544, 81           # about 3.2 s at 25 fps; sharper than the old 768x448 clips and fits a T4
 DEADLINE = T0 + float(JOBS[0].get('gpu_minutes', 170)) * 60   # stay well inside the runner's wait
 CNEG = 'worst quality, blurry, motion blur, smeared, low resolution, inconsistent motion, jittery, distorted, morphing, flicker, warping faces, extra limbs'
 clipjobs = []
@@ -166,60 +164,54 @@ for job in JOBS:
     d = OUT / job['id']
     for i, b in enumerate(p['beats']):
         if b.get('clip') and (d / f'b{i}.png').exists():
-            clipjobs.append((d, i, f"{b['move']}. {prompt_of(job, p, b)}, smooth natural motion, steady camera, crisp details, consistent characters"))
-def save(fr, path):
-    export_to_video(fr, str(path), fps=25)
-try:
-    # prompt embeddings once with the text encoder, then the text encoder leaves and one copy of the video model
-    # runs on each GPU at the same time
+            clipjobs.append((str(d), i, f"{b['move']}. {prompt_of(job, p, b)}, smooth natural motion, steady camera, crisp details, consistent characters"))
+WK = Path('/kaggle/working/clipwork'); WK.mkdir(exist_ok=True)
+if clipjobs:
+    # prompt embeddings once with the big text encoder; the clips themselves are made by one separate process per GPU,
+    # so a GPU error in one clip cannot stop the others, and a stopped worker is started again for what is left
     base = LTXImageToVideoPipeline.from_pretrained('Lightricks/LTX-Video', torch_dtype=torch.float16)
     base.enable_model_cpu_offload(gpu_id=0)
     embs = []
     with torch.no_grad():
         for (_, _, pr) in clipjobs:
-            pe, pm, ne, nm = base.encode_prompt(pr, CNEG, do_classifier_free_guidance=True, device=base._execution_device)
-            embs.append(tuple(t.to('cpu') for t in (pe, pm, ne, nm)))
+            embs.append([t.to('cpu') for t in base.encode_prompt(pr, CNEG, do_classifier_free_guidance=True, device=base._execution_device)])
     del base; gc.collect(); torch.cuda.empty_cache()
-    vids = []
-    for g in range(min(torch.cuda.device_count(), 2)):
-        v = LTXImageToVideoPipeline.from_pretrained('Lightricks/LTX-Video', text_encoder=None, tokenizer=None, torch_dtype=torch.float16).to(f'cuda:{g}')
-        try: v.vae.enable_tiling()
-        except Exception: pass
-        try: v.vae.use_framewise_decoding = True   # decode a few frames at a time: the full clip at once ran out of memory
-        except Exception: pass
-        v.set_progress_bar_config(disable=True); vids.append(v)
-    def clipwork(g):
-        for t, (d, i, pr) in enumerate(clipjobs):
-            if t % len(vids) != g: continue
-            if time.time() > DEADLINE: log('clip time budget reached'); return
-            pe, pm, ne, nm = (x.to(f'cuda:{g}') for x in embs[t])
-            img = Image.open(d / f'b{i}.png').convert('RGB').resize((CW, CH), Image.LANCZOS)
-            for nf in (CF, 65):   # out of memory: try once more with a shorter clip (about 2.6 s)
-                try:
-                    fr = vids[g](image=img, prompt_embeds=pe, prompt_attention_mask=pm, negative_prompt_embeds=ne, negative_prompt_attention_mask=nm,
-                                 width=CW, height=CH, num_frames=nf, frame_rate=25, num_inference_steps=36, guidance_scale=3.0,
-                                 generator=torch.Generator(f'cuda:{g}').manual_seed(11 + i)).frames[0]
-                    save(fr, d / f'c{i}.mp4'); break
-                except torch.cuda.OutOfMemoryError:
-                    log(f'clip {i}: out of memory with {nf} frames'); gc.collect(); torch.cuda.empty_cache()
-                except Exception: traceback.print_exc(); break
-            torch.cuda.empty_cache()
-    th = [threading.Thread(target=clipwork, args=(g,)) for g in range(len(vids))]; [x.start() for x in th]; [x.join() for x in th]
-except Exception:
-    traceback.print_exc()
-    log('two-GPU clips failed; making the remaining clips on one GPU')
-    gc.collect(); torch.cuda.empty_cache()
-    pipe = LTXImageToVideoPipeline.from_pretrained('Lightricks/LTX-Video', torch_dtype=torch.float16)
-    pipe.enable_model_cpu_offload(gpu_id=0)
-    try: pipe.vae.enable_tiling()
-    except Exception: pass
-    pipe.set_progress_bar_config(disable=True)
-    for (d, i, pr) in clipjobs:
-        if (d / f'c{i}.mp4').exists(): continue
-        if time.time() > DEADLINE: log('clip time budget reached'); break
-        try:
-            img = Image.open(d / f'b{i}.png').convert('RGB').resize((CW, CH), Image.LANCZOS)
-            fr = pipe(image=img, prompt=pr, negative_prompt=CNEG, width=CW, height=CH, num_frames=CF, num_inference_steps=36, guidance_scale=3.0, generator=torch.Generator('cpu').manual_seed(11 + i)).frames[0]
-            save(fr, d / f'c{i}.mp4')
-        except Exception: traceback.print_exc()
-log('clips done:', sum(1 for (d, i, _) in clipjobs if (d / f'c{i}.mp4').exists()), 'of', len(clipjobs))
+    torch.save({'jobs': clipjobs, 'embs': embs}, WK / 'clips.pt')
+    (WK / 'worker.py').write_text("""
+import sys, time, torch, traceback
+from pathlib import Path
+from PIL import Image
+from diffusers import LTXImageToVideoPipeline
+from diffusers.utils import export_to_video
+g, n, deadline, CW, CH, CF = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
+data = torch.load(sys.argv[7], weights_only=False)
+v = LTXImageToVideoPipeline.from_pretrained('Lightricks/LTX-Video', text_encoder=None, tokenizer=None, torch_dtype=torch.float16).to('cuda')
+v.vae.enable_tiling(); v.set_progress_bar_config(disable=True)
+for t, (d, i, pr) in enumerate(data['jobs']):
+    out = Path(d) / f'c{i}.mp4'
+    if t % n != g or out.exists() or (Path(d) / f'c{i}.skip').exists(): continue
+    if time.time() > deadline: print('clip time budget reached', flush=True); break
+    (Path(d) / f'c{i}.skip').write_text('started')   # a clip that crashes the worker is not tried again
+    pe, pm, ne, nm = (x.to('cuda') for x in data['embs'][t])
+    img = Image.open(Path(d) / f'b{i}.png').convert('RGB').resize((CW, CH), Image.LANCZOS)
+    with torch.no_grad():
+        fr = v(image=img, prompt_embeds=pe, prompt_attention_mask=pm, negative_prompt_embeds=ne, negative_prompt_attention_mask=nm,
+               width=CW, height=CH, num_frames=CF, frame_rate=25, num_inference_steps=36, guidance_scale=3.0,
+               generator=torch.Generator('cuda').manual_seed(11 + i)).frames[0]
+    export_to_video(fr, str(out), fps=25); (Path(d) / f'c{i}.skip').unlink()
+    print('clip', i, 'done', flush=True)
+    torch.cuda.empty_cache()
+""")
+    ngpu = max(1, min(torch.cuda.device_count(), 2))
+    for rnd in range(4):
+        left = [1 for (d, i, _) in clipjobs if not (Path(d) / f'c{i}.mp4').exists() and not (Path(d) / f'c{i}.skip').exists()]
+        if not left or time.time() > DEADLINE: break
+        procs = [subprocess.Popen([sys.executable, str(WK / 'worker.py'), str(g), str(ngpu), str(DEADLINE), str(CW), str(CH), str(CF), str(WK / 'clips.pt')],
+                                  env={**os.environ, 'CUDA_VISIBLE_DEVICES': str(g)}) for g in range(ngpu)]
+        for pr_ in procs: pr_.wait()
+        log(f'clip round {rnd + 1}: exit codes', [pr_.returncode for pr_ in procs])
+    for (d, i, _) in clipjobs:
+        try: (Path(d) / f'c{i}.skip').unlink()
+        except FileNotFoundError: pass
+log('clips done:', sum(1 for (d, i, _) in clipjobs if (Path(d) / f'c{i}.mp4').exists()), 'of', len(clipjobs))
+import shutil; shutil.rmtree(WK, ignore_errors=True)   # the worker files are not part of the output
