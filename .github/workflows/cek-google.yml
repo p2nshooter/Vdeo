@@ -1,0 +1,27 @@
+name: Cek token Google (YouTube + Colab)
+
+# Pemilik, 28 Des 2026: „manfaatkan google colab yg sudah sy tanam di action gh, menggunakan youtube_refresh_token jg bisa …
+# pastikan tidak pernah mati, jgn sampe hanya jalan selama 7 hari“. Hanya membaca; isi token tidak dicetak.
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [claude/busy-dirac-rzbiim]
+    paths: ['.github/workflows/cek-google.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      COLAB_CLIENT_ID: ${{ secrets.COLAB_CLIENT_ID }}
+      COLAB_CLIENT_SECRET: ${{ secrets.COLAB_CLIENT_SECRET }}
+      COLAB_REFRESH_TOKEN: ${{ secrets.COLAB_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 film/cek_google.py
