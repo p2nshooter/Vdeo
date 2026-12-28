@@ -1,0 +1,78 @@
+name: Penulis Mitra (Workers AI akun ini untuk mesin artikel)
+
+# Pemilik, 28 Des 2026: „kembalikan ke CF semula v-deo.my.id siapa tau worker AI di CF nya bisa ke pake“.
+# Memasang Worker Penulis Mitra milik p2nshooter/th (ops/penulis-mitra) di akun Cloudflare v-deo.my.id. Mesin artikel
+# p2nshooter/ulyah.com memanggilnya untuk menulis dan melukis dengan jatah GRATIS akun ini: berhenti di 9.000 dari 10.000
+# neuron per hari. Tidak ada kunci yang dibagi: pemanggil dibuktikan dengan token OIDC dari GitHub.
+on:
+  push:
+    branches: [claude/busy-dirac-rzbiim]
+    paths: ['.github/workflows/penulis-mitra.yml']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: penulis-mitra
+  cancel-in-progress: false
+
+jobs:
+  pasang:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+      CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+      ALAMAT: mitra.v-deo.my.id
+    steps:
+      - name: Kode Worker dari th
+        uses: actions/checkout@v4
+        with:
+          repository: p2nshooter/th
+          ref: main
+          path: th
+          sparse-checkout: ops/penulis-mitra
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Uji
+        run: node --test th/ops/penulis-mitra/test/*.test.mjs
+      - name: Pasang Worker
+        working-directory: th/ops/penulis-mitra
+        run: |
+          set -o pipefail
+          cat > wrangler.toml <<TOML
+          name = "penulis-mitra"
+          main = "src/index.mjs"
+          compatibility_date = "2025-11-01"
+          workers_dev = false
+
+          [ai]
+          binding = "AI"
+
+          # Catatan neuron hari ini (berhenti sebelum jatah gratis habis walau GraphQL terlambat).
+          [[r2_buckets]]
+          binding = "STORE"
+          bucket_name = "vdeo-work"
+          TOML
+          npx -y wrangler@4 deploy 2>&1 | sed -E 's/[a-z0-9-]+\.workers\.dev/***.workers.dev/g'
+      - name: Pembaca pemakaian nyata (rahasia Worker, tidak pernah dicetak)
+        working-directory: th/ops/penulis-mitra
+        run: |
+          printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | npx -y wrangler@4 secret put CF_ACCOUNT_ID >/dev/null
+          printf '%s' "$CLOUDFLARE_EMAIL" | npx -y wrangler@4 secret put CF_EMAIL >/dev/null
+          printf '%s' "$CLOUDFLARE_API_KEY" | npx -y wrangler@4 secret put CF_API_KEY >/dev/null
+          echo "rahasia Worker terpasang"
+      - name: Alamat tetap mitra.v-deo.my.id
+        run: |
+          set -e
+          H=(-H "X-Auth-Email: ${CLOUDFLARE_EMAIL}" -H "X-Auth-Key: ${CLOUDFLARE_API_KEY}")
+          Z=$(curl -s "${H[@]}" "https://api.cloudflare.com/client/v4/zones?name=v-deo.my.id&account.id=$CLOUDFLARE_ACCOUNT_ID" | jq -r '.result[0].id // empty')
+          [ -n "$Z" ] || { echo "zona v-deo.my.id tidak ada di akun ini"; exit 1; }
+          curl -s -X PUT "${H[@]}" -H "Content-Type: application/json" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains" \
+            -d "{\"hostname\":\"$ALAMAT\",\"zone_id\":\"$Z\",\"service\":\"penulis-mitra\",\"environment\":\"production\"}" | jq -e 'if .success then "alamat terpasang" else error(.errors|tostring) end'
+          for i in $(seq 1 16); do c=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "https://$ALAMAT/" || true); echo "$ALAMAT $c"; [ "$c" = 200 ] && break; sleep 15; done
+          [ "$c" = 200 ] || echo "::warning::$ALAMAT belum menjawab 200 (sertifikat baru bisa perlu beberapa menit)"
+          echo "tanpa token: $(curl -s -m 10 -o /dev/null -w "%{http_code}" "https://$ALAMAT/jatah" || true) (harus 401)"
