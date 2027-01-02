@@ -60,8 +60,18 @@ jobs:
               -d "{\"hostname\":\"$h\",\"zone_id\":\"$Z\",\"service\":\"$W\",\"environment\":\"production\",\"override_existing_origin\":true,\"override_existing_dns_record\":true}" \
               | jq -e --arg h "$h" 'if .success then "\($h) terpasang" else error(.errors|tostring) end'
           done
+      - name: Portal (akun pembaca, komentar, admin)
+        # Worker portalnya ada di akun ulyah.com; di zona ini cukup penerus kecil yang menandatangani tiap panggilan dengan kunci yang
+        # dibuat baru setiap pemasangan (sites/_portal/titip.mjs). Gratis, hanya dipanggil untuk /portal/api/.
+        run: |
+          set -euo pipefail
+          P=$(node sites/_portal/kunci-titip.mjs "$RUNNER_TEMP/r.json")
+          jq -n --arg d "$DOMAIN" --arg p "$P" --arg m "$PWD/sites/_portal/titip.mjs" '{name:"portal-titip", main:$m, compatibility_date:"2026-12-01", workers_dev:false, preview_urls:false, observability:{enabled:false},
+            vars:{PUBLIK:$p, SITUS:$d, TUJUAN:"byodd.de"}, routes:[{pattern:($d+"/portal/api/*"), zone_name:$d}, {pattern:("www."+$d+"/portal/api/*"), zone_name:$d}]}' > sites/_portal/titip.json
+          npx -y wrangler@4 deploy --config sites/_portal/titip.json --secrets-file "$RUNNER_TEMP/r.json" 2>&1 | sed -E 's/[a-z0-9-]+\.workers\.dev/***.workers.dev/g'; rm -f "$RUNNER_TEMP/r.json"
       - name: Periksa domainnya
         run: |
           for i in $(seq 1 20); do c=$(curl -s -m 10 -o /tmp/h -w '%{http_code}' "https://$DOMAIN/" || true); echo "$DOMAIN $c"; [ "$c" = 200 ] && break; sleep 15; done
           [ "$c" = 200 ] || { echo "::warning::$DOMAIN belum menjawab, sertifikatnya mungkin masih dibuat"; exit 0; }
           grep -q engine-arah /tmp/h && echo "tombol pemilik terbaca"
+          for i in 1 2 3 4 5 6; do curl -s -m 15 "https://$DOMAIN/portal/api/situs" | jq -e 'has("komentar")' >/dev/null 2>&1 && { echo "portalnya menjawab"; exit 0; }; sleep 10; done; echo "::error::portal $DOMAIN belum menjawab"; exit 1
