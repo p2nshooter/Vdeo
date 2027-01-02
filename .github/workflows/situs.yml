@@ -1,0 +1,65 @@
+name: Situs v-deo.my.id
+
+# Pemilik, 2 Jan 2027: semua website artikel harus normal dan membaca tombol Nyalakan/Matikan di Media Bahari. Isi situsnya ada di
+# p2nshooter/ulyah.com (sites/v-deo.my.id), tetapi zona v-deo.my.id ada di akun Cloudflare repo ini, jadi pemasangannya dari sini:
+# berkas statis murni tanpa skrip, gratis, sama seperti situs artikel lain. Setiap hari dirakit ulang supaya artikel terjadwal ikut terbit.
+on:
+  push:
+    branches: [claude/busy-dirac-rzbiim]
+    paths: ['.github/workflows/situs.yml']
+  schedule:
+    - cron: '40 4 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: situs
+  cancel-in-progress: false
+
+jobs:
+  pasang:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+      CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+      DOMAIN: v-deo.my.id
+    steps:
+      - name: Isi situs dari ulyah.com
+        uses: actions/checkout@v4
+        with:
+          repository: p2nshooter/ulyah.com
+          ref: main
+          sparse-checkout: |
+            sites
+            adsense-stack.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rakit dan periksa
+        run: node sites/_engine/check.mjs "$DOMAIN"
+      - name: Pasang berkas statis
+        run: |
+          set -o pipefail
+          npx -y wrangler@4 deploy --config "sites/$DOMAIN/wrangler.jsonc" 2>&1 | sed -E 's/[a-z0-9-]+\.workers\.dev/***.workers.dev/g'
+      - name: Domain v-deo.my.id dan www
+        run: |
+          set -euo pipefail
+          H=(-H "X-Auth-Email: ${CLOUDFLARE_EMAIL}" -H "X-Auth-Key: ${CLOUDFLARE_API_KEY}" -H "Content-Type: application/json")
+          A="https://api.cloudflare.com/client/v4"
+          Z=$(curl -s "${H[@]}" "$A/zones?name=$DOMAIN&account.id=$CLOUDFLARE_ACCOUNT_ID" | jq -r '.result[0].id // empty')
+          [ -n "$Z" ] || { echo "::error::zona $DOMAIN tidak ada di akun ini"; exit 1; }
+          W=$(node -p "JSON.parse(require('fs').readFileSync('sites/$DOMAIN/site.json','utf8')).worker")
+          for h in "$DOMAIN" "www.$DOMAIN"; do
+            curl -s -X PUT "${H[@]}" "$A/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains" \
+              -d "{\"hostname\":\"$h\",\"zone_id\":\"$Z\",\"service\":\"$W\",\"environment\":\"production\",\"override_existing_origin\":true,\"override_existing_dns_record\":true}" \
+              | jq -e --arg h "$h" 'if .success then "\($h) terpasang" else error(.errors|tostring) end'
+          done
+      - name: Periksa domainnya
+        run: |
+          for i in $(seq 1 20); do c=$(curl -s -m 10 -o /tmp/h -w '%{http_code}' "https://$DOMAIN/" || true); echo "$DOMAIN $c"; [ "$c" = 200 ] && break; sleep 15; done
+          [ "$c" = 200 ] || { echo "::warning::$DOMAIN belum menjawab, sertifikatnya mungkin masih dibuat"; exit 0; }
+          grep -q engine-arah /tmp/h && echo "tombol pemilik terbaca"
