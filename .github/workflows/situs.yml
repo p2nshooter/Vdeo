@@ -42,8 +42,10 @@ jobs:
       - name: Rakit dan periksa
         run: node sites/_engine/check.mjs "$DOMAIN"
       - name: Pasang berkas statis
+        # Akun ini tidak punya alamat workers.dev dan tidak membutuhkannya: situsnya langsung di domainnya sendiri.
         run: |
           set -o pipefail
+          sed -i '0,/^{/s//{\n  "workers_dev": false,\n  "routes": [{ "pattern": "v-deo.my.id", "custom_domain": true }, { "pattern": "www.v-deo.my.id", "custom_domain": true }],/' "sites/$DOMAIN/wrangler.jsonc"
           npx -y wrangler@4 deploy --config "sites/$DOMAIN/wrangler.jsonc" 2>&1 | sed -E 's/[a-z0-9-]+\.workers\.dev/***.workers.dev/g'
       - name: Domain v-deo.my.id dan www
         run: |
